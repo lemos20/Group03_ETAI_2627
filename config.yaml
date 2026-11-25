@@ -1,6 +1,6 @@
 # Configuration file for the ETAI project.
 data:
-  path: "data/raw/train.csv"
+  train_path: "data/raw/train.csv"
   test_path: "data/raw/test.csv"
   clients_path: "data/raw/clientes.csv"
   submission_path: "data/raw/sample_submission.csv"
@@ -14,6 +14,91 @@ test_set:
   validation_end: "2025-01-01"
   horizon_days: 90
 
+classification:
+  target: repeat_purchase_90d
+  holdout:
+    validation_start: '2024-10-01'
+    validation_end: '2025-01-01'
+    horizon_days: 90
+  # CV windows are quarterly, before the holdout (2024-10-01).
+  # Labels for the latest CV validation day mature by 2024-09-28.
+  temporal_cv:
+    train_window_days: 365
+    windows:
+      - {validation_start: '2023-01-01', validation_end: '2023-04-01'}
+      - {validation_start: '2023-04-01', validation_end: '2023-07-01'}
+      - {validation_start: '2023-07-01', validation_end: '2023-10-01'}
+      - {validation_start: '2023-10-01', validation_end: '2024-01-01'}
+      - {validation_start: '2024-01-01', validation_end: '2024-04-01'}
+      - {validation_start: '2024-04-01', validation_end: '2024-07-01'}
+  baselines:
+    dummy:
+      type: dummy
+      params:
+        strategy: prior
+    logistic_regression:
+      type: logistic_regression
+      params:
+        max_iter: 3000
+        random_state: 42
+    decision_tree:
+      type: decision_tree
+      # Conservative, fixed starting values; these are NOT tuned results.
+      # Keep identical folds and preprocessing to compare with the baselines.
+      params:
+        criterion: gini
+        max_depth: 6
+        min_samples_leaf: 20
+        random_state: 42
+    random_forest:
+      type: random_forest
+      # Untuned bagging baseline; train on the same six temporal folds.
+      params:
+        n_estimators: 200
+        max_features: sqrt
+        min_samples_leaf: 5
+        random_state: 42
+        n_jobs: -1
+    adaboost:
+      type: adaboost
+      # ETAI starting hypothesis: weak stumps and moderated boosting steps.
+      # Not tuned and not imported from the COMPAS experiments.
+      params:
+        max_depth: 1
+        n_estimators: 100
+        learning_rate: 0.5
+        random_state: 42
+    gradient_boosting:
+      type: gradient_boosting
+      # Unmodified sklearn baseline defaults, apart from the random seed.
+      # ETAI performance and hyperparameters must be assessed on temporal CV.
+      params:
+        random_state: 42
+    hist_gradient_boosting:
+      type: hist_gradient_boosting
+      # sklearn's histogram-based implementation, with a reproducible seed.
+      # Keep the shared preprocessor for the initial controlled comparison.
+      params:
+        random_state: 42
+    xgboost:
+      type: xgboost
+      # Keep existing imputation and OneHotEncoder; scaling is unnecessary for trees.
+      preprocessing_overrides:
+        scaler: none
+      params:
+        objective: 'binary:logistic'
+        eval_metric: logloss
+        tree_method: hist
+        n_estimators: 250
+        learning_rate: 0.05
+        max_depth: 3
+        min_child_weight: 5
+        subsample: 0.8
+        colsample_bytree: 0.8
+        reg_lambda: 5.0
+        random_state: 42
+        n_jobs: -1
+        
 # Expanding-window temporal cross-validation.
 cv:
   windows:
