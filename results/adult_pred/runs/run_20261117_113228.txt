@@ -1,0 +1,107 @@
+Run: 20261117_113228
+Model: xgboost  params={}
+Preprocessing: encoder=target  scaler=standard
+CV: 5 stratified folds  shuffle=True  random_state=42
+Metrics: ['accuracy', 'balanced_accuracy', 'precision', 'recall', 'f1', 'fbeta_2', 'roc_auc', 'average_precision']  selection metric: roc_auc
+Feature selection: VoteSelector, min_votes=2 (before tuning)
+Tuning: Optuna, 50 trials x 3 folds, nested CV  random_state=42
+Locked test set: size=0.2  random_state=42  (not evaluated)
+============================================================
+
+Hyperparameters: {}
+
+Cross-validation (5 stratified folds, selection metric: roc_auc)
+
+ fold  train  validation   gap  accuracy  balanced_accuracy  precision  recall    f1  fbeta_2  roc_auc  average_precision
+    1  0.953       0.896 0.057     0.836              0.767      0.665   0.633 0.649    0.639    0.896              0.771
+    2  0.949       0.901 0.048     0.856              0.755      0.777   0.561 0.652    0.594    0.901              0.777
+    3  0.946       0.922 0.025     0.863              0.770      0.782   0.591 0.673    0.622    0.922              0.813
+    4  0.964       0.880 0.083     0.835              0.753      0.678   0.596 0.634    0.611    0.880              0.740
+    5  0.962       0.884 0.078     0.831              0.777      0.640   0.674 0.657    0.667    0.884              0.768
+
+                   mean   std
+accuracy          0.844 0.014
+balanced_accuracy 0.764 0.010
+precision         0.709 0.066
+recall            0.611 0.044
+f1                0.653 0.014
+fbeta_2           0.626 0.028
+roc_auc           0.897 0.016
+average_precision 0.774 0.026
+
+roc_auc: train-validation gap mean = +0.058
+
+No-model floor (dummy, same folds): roc_auc = 0.500
+
+Nested cross-validation (the tuning procedure, estimated honestly) (5 stratified folds, selection metric: roc_auc)
+
+ fold  train  validation    gap  accuracy  balanced_accuracy  precision  recall    f1  fbeta_2  roc_auc  average_precision  inner_best  model__max_depth  model__n_estimators  model__learning_rate
+    1  0.921       0.909  0.012     0.863              0.790      0.741   0.651 0.693    0.667    0.909              0.795       0.906                 1                  388                 0.481
+    2  0.926       0.914  0.012     0.858              0.753      0.794   0.552 0.651    0.588    0.914              0.799       0.910                 2                  328                 0.121
+    3  0.914       0.933 -0.018     0.882              0.795      0.842   0.626 0.718    0.660    0.933              0.842       0.900                 1                  355                 0.609
+    4  0.934       0.894  0.040     0.845              0.749      0.726   0.565 0.636    0.591    0.894              0.765       0.914                 2                  136                 0.182
+    5  0.933       0.903  0.030     0.848              0.802      0.672   0.713 0.692    0.704    0.903              0.796       0.910                 2                  207                 0.201
+
+                   mean   std
+accuracy          0.859 0.015
+balanced_accuracy 0.778 0.025
+precision         0.755 0.065
+recall            0.621 0.066
+f1                0.678 0.034
+fbeta_2           0.642 0.051
+roc_auc           0.910 0.014
+average_precision 0.799 0.028
+
+roc_auc: train-validation gap mean = +0.015
+
+Tuning on the whole development set (50 Optuna trials, metric: roc_auc)
+Best hyperparameters: {'model__max_depth': 2, 'model__n_estimators': 104, 'model__learning_rate': 0.2721708005053853}
+Best mean CV score:   0.911  (the maximum over all trials -- optimistic)
+
+Top 5 trials:
+ trial  mean roc_auc  model__learning_rate  model__max_depth  model__n_estimators   std
+    40         0.911                 0.272                 2                  104 0.007
+    23         0.910                 0.646                 1                  242 0.006
+    27         0.910                 0.381                 2                  117 0.007
+    38         0.910                 0.329                 2                   65 0.006
+    47         0.910                 0.298                 2                   74 0.005
+
+Optimism check (nested CV):
+  tuning score inside the outer folds (inner_best) mean = 0.908
+  honest score on the outer folds (validation)     mean = 0.910
+  optimism = -0.003   -> report the honest one
+
+Out-of-fold predictions, development set (threshold 0.5):
+
+        predicted 0  predicted 1
+true 0         3410          241
+true 1          435          714
+
+              precision    recall  f1-score   support
+
+           0       0.89      0.93      0.91      3651
+           1       0.75      0.62      0.68      1149
+
+    accuracy                           0.86      4800
+   macro avg       0.82      0.78      0.79      4800
+weighted avg       0.85      0.86      0.85      4800
+
+False positive rate by race (development set, out-of-fold)
+(share of people who did NOT reoffend, but were predicted to)
+
+  Our model:
+    Amer-Indian-Eskimo   FPR = 0.03  (n=38)
+    Asian-Pac-Islander   FPR = 0.12  (n=107)
+    Black                FPR = 0.03  (n=387)
+    Other                FPR = 0.05  (n=39)
+    White                FPR = 0.07  (n=3080)
+
+Final model: xgboost refit on all 4800 development rows.
+
+Scoreboard:
+            run               model  tuned encoder   scaler  roc_auc   std  untuned  floor
+20261117_113228             xgboost   True  target standard    0.910 0.014    0.897  0.500
+20261117_095137 logistic_regression   True  target standard    0.896 0.015    0.896  0.500
+20261117_094526 logistic_regression  False  target standard    0.896 0.015    0.896  0.500
+20261117_094924 logistic_regression  False  target standard    0.895 0.015    0.895  0.500
+20261117_095015 logistic_regression  False  target standard    0.895 0.015    0.895  0.500

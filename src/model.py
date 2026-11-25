@@ -1,36 +1,20 @@
-"""Model factory for classification models, optional feature selection and the full Pipeline."""
-from copy import deepcopy
-
-import numpy as np
-import sklearn
-from sklearn.base import BaseEstimator
-from sklearn.dummy import DummyClassifier
-from sklearn.ensemble import (
-    AdaBoostClassifier,
-    BaggingClassifier,
-    GradientBoostingClassifier,
-    HistGradientBoostingClassifier,
-    RandomForestClassifier,
-)
-from sklearn.feature_selection import SelectorMixin
+"""Model construction."""
 from sklearn.linear_model import LogisticRegression
-from sklearn.naive_bayes import GaussianNB
-from sklearn.pipeline import Pipeline
 from sklearn.random_projection import SparseRandomProjection
 from sklearn.tree import DecisionTreeClassifier
+from sklearn.ensemble import AdaBoostClassifier, BaggingClassifier, RandomForestClassifier
+from sklearn.dummy import DummyClassifier
+from sklearn.pipeline import Pipeline
+from .preprocessing import build_preprocessor, AnomalyScore
+from sklearn.ensemble import GradientBoostingClassifier
+from sklearn.ensemble import HistGradientBoostingClassifier
+from sklearn.naive_bayes import GaussianNB
 from xgboost import XGBClassifier
+from sklearn.base import BaseEstimator
+from sklearn.feature_selection import SelectorMixin
 
-from src.preprocessing import build_preprocessor
+import numpy as np
 
-
-def adaboost(max_depth: int = 1, **params) -> AdaBoostClassifier:
-    """Boost shallow decision trees; `max_depth` controls the weak learner.
-
-    Other keyword arguments are passed to sklearn's AdaBoostClassifier.
-    Tree depth can be tuned through `model__estimator__max_depth`.
-    """
-    tree = DecisionTreeClassifier(max_depth=max_depth)
-    return AdaBoostClassifier(estimator=tree, **params)
 
 
 def oblique_random_forest(n_estimators: int = 100, n_components: int = 10, density="auto",
@@ -49,6 +33,13 @@ def oblique_random_forest(n_estimators: int = 100, n_components: int = 10, densi
     return BaggingClassifier(estimator=oblique_tree, n_estimators=n_estimators,
                              random_state=random_state, n_jobs=n_jobs)
 
+def adaboost(max_depth: int = 1, **params):
+    """
+    AdaBoost over decision trees of depth `max_depth` (1 = stumps); `params` go to
+    AdaBoostClassifier. The trees' depth is tuned as `model__estimator__max_depth`.
+    """
+    return AdaBoostClassifier(estimator=DecisionTreeClassifier(max_depth=max_depth), **params)
+
 
 _MODELS = {
     "dummy": DummyClassifier,
@@ -63,22 +54,37 @@ _MODELS = {
     "xgboost": XGBClassifier,
 }
 
-
 def build_model(model_config: dict):
-    """Construct an unfitted configured estimator; reject unknown model types."""
-    name = model_config["type"]
-    if name not in _MODELS:
-        raise ValueError(f"Unsupported model type: {name!r}; options: {list(_MODELS)}")
-    return _MODELS[name](**(model_config.get("params") or {}))
+    model_type = model_config["type"]
+    params = model_config.get("params") or {}
 
+    if model_type not in _MODELS:
+        raise ValueError(f"Unknown model type: {model_type}. Options: {list(_MODELS)}")
 
-def _l1_logistic_regression() -> LogisticRegression:
-    """An L1-penalised logistic regression, written the way the installed scikit-learn expects it
-    (`l1_ratio=1.0` from 1.8; `penalty="l1"` before, where `l1_ratio` is ignored without elasticnet)."""
-    major, minor = (int(part) for part in sklearn.__version__.split(".")[:2])
-    penalty = {"l1_ratio": 1.0} if (major, minor) >= (1, 8) else {"penalty": "l1"}
-    return LogisticRegression(C=0.01, solver="liblinear", **penalty)
+    return _MODELS[model_type](**params)
 
+def build_pipeline(preprocessing_config: dict, model_config: dict, selection_config: dict = None,
+                   memory=None, anomaly_config: dict = None) -> Pipeline:
+    """
+    The estimator that is cross-validated, tuned and refit: preprocessing, the anomaly score
+    (if `anomaly_config["method"]` is not "none"), feature selection (if
+    `selection_config["enabled"]`) and model as one Pipeline, so every learned step is re-fit
+    on the training part of each fold. Step names address hyperparameters from outside
+    (`model__max_depth`, `select__min_votes`, `anomaly__n_neighbors`). `memory` (a folder)
+    caches the fitted preprocessing, anomaly and selection steps: a fit on the same rows with
+    the same settings is reused instead of repeated, so tuning the model doesn't refit them in
+    every trial.
+    """
+    steps = [("prep", build_preprocessor(preprocessing_config))]
+    if anomaly_config and anomaly_config.get("method", "none") != "none":
+        steps.append(("anomaly", AnomalyScore(method=anomaly_config["method"],
+                                              n_neighbors=anomaly_config.get("n_neighbors", 20),
+                                              random_state=anomaly_config.get("random_state"))))
+    if selection_config and selection_config.get("enabled", False):
+        steps.append(("select", VoteSelector(min_votes=selection_config.get("min_votes", 2),
+                                             random_state=selection_config.get("random_state"))))
+    steps.append(("model", build_model(model_config)))
+    return Pipeline(steps, memory=memory)
 
 class VoteSelector(SelectorMixin, BaseEstimator):
     """
@@ -94,7 +100,7 @@ class VoteSelector(SelectorMixin, BaseEstimator):
     def fit(self, X, y):
         forest = RandomForestClassifier(n_estimators=200, min_samples_leaf=20, random_state=self.random_state, n_jobs=-1).fit(X, y)
         booster = GradientBoostingClassifier(random_state=self.random_state).fit(X, y)
-        lasso = _l1_logistic_regression().fit(X, y)
+        lasso = LogisticRegression(l1_ratio=1.0, C=0.01, solver="liblinear").fit(X, y)
         self.votes_ = ((forest.feature_importances_ > forest.feature_importances_.mean()).astype(int)
                        + (booster.feature_importances_ > booster.feature_importances_.mean())
                        + (np.abs(lasso.coef_[0]) > 1e-8))
@@ -103,25 +109,3 @@ class VoteSelector(SelectorMixin, BaseEstimator):
 
     def _get_support_mask(self):
         return self.support_
-
-
-def build_pipeline(preprocessing_config: dict, model_config: dict, selection_config: dict = None) -> Pipeline:
-    """
-    The estimator that is cross-validated, tuned and refit: preprocessing, feature selection
-    (only if `selection_config["enabled"]`) and model as one Pipeline, so every learned step is
-    re-fit on the training part of each fold. Step names address hyperparameters from outside
-    (`model__max_depth`, `select__min_votes`). A model can override the shared preprocessing
-    with `model_config["preprocessing_overrides"]`.
-    """
-    prep_config = deepcopy(preprocessing_config)
-    for key, value in (model_config.get("preprocessing_overrides") or {}).items():
-        if key == "imputation":
-            prep_config.setdefault("imputation", {}).update(deepcopy(value))
-        else:
-            prep_config[key] = deepcopy(value)
-    steps = [("prep", build_preprocessor(prep_config))]
-    if selection_config and selection_config.get("enabled", False):
-        steps.append(("select", VoteSelector(min_votes=selection_config.get("min_votes", 2),
-                                             random_state=selection_config.get("random_state"))))
-    steps.append(("model", build_model(model_config)))
-    return Pipeline(steps)
