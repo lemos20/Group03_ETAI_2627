@@ -92,6 +92,9 @@ def fairness_report(y_true, oof_proba, extras: pd.DataFrame, sensitive_attr: str
     score (`score_text` other than "Low" counts as predicted to reoffend), on the same rows.
     Rows with an unknown group are reported as "unknown". A simple check, not a full audit.
     """
+    if extras is None or not sensitive_attr or sensitive_attr not in extras.columns:
+        return "Fairness report skipped (no sensitive_attr configured)."
+    
     df = extras.copy()
     df[sensitive_attr] = df[sensitive_attr].astype(object).replace(["?", ""], pd.NA).fillna("unknown")
     df["y_true"] = pd.Series(y_true).values

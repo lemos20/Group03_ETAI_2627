@@ -190,10 +190,11 @@ def main():
     path = save_run(config.get("output", {}).get("results_dir", "results"), run, config, report)
     print(f"\n{refit}\nFull report (per-fold tables, tuning, confusion matrix, fairness): {path}")
 
-    runs = pd.read_csv(config["output"].get("scoreboard"))
+    runs = pd.read_csv(config["output"].get("scoreboard", "results/runs.csv"))
     folds = [c for c in runs.columns if c.startswith("fold_")]
-    print(corrected_paired_test(runs.loc[0, folds], runs.loc[1, folds], test_train_ratio=1 / 4))
-
+    if len(runs) >= 2 and len(folds) > 0:
+        print(corrected_paired_test(runs.iloc[-2][folds], runs.iloc[-1][folds], test_train_ratio=1 / 4))
+    
     # The final fitted pipeline: what predict.py loads to predict new data.
     model_path = config.get("output", {}).get("model_path", "models/model.joblib")
     os.makedirs(os.path.dirname(model_path) or ".", exist_ok=True)

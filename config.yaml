@@ -2,9 +2,9 @@
 # Nothing here is hardcoded in the source files below -- everything tunable lives in this one place.
 
 data:
-  path: "data/train.csv"
+  path: "data/raw/train.csv"
   target: "repeat_purchase_90d"
-  sensitive_attr: null          # excluded from model features, used only to audit fairness
+  sensitive_attr: []          # excluded from model features, used only to audit fairness
   drop_columns: ["ID", "customer_id", "purchase_date", "random_noise"]
 
 test_set:
@@ -23,7 +23,7 @@ diagnostics:
   id_column: "ID"
   numeric_text_columns: []
   placeholder_tokens: ["-", "?", "n/a", "N/A", "na", "NA", ""]
-  validity_rules:
+  validity_rules: {}
     
   canonical_categories: {}
     
@@ -97,7 +97,7 @@ anomaly_config:
 
 testing:
   enabled: true
-  path: "test.csv"
+  path: "data/raw/test.csv"
   predictions_output: "results/submission.csv"
 
 output:

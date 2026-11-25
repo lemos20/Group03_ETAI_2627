@@ -102,16 +102,23 @@ def split_features_target(df: pd.DataFrame, data_config: dict, mnar_indicator_so
     (the sensitive attribute and COMPAS's own score). On label-free data `y` is None.
     """
     target = data_config["target"]
-    sensitive_attr = data_config["sensitive_attr"]
+    sensitive_attr = data_config.get("sensitive_attr")
     drop_columns = data_config.get("drop_columns", [])
 
     df = add_missingness_indicators(df, mnar_indicator_sources)
     y = df[target] if target in df.columns else None
 
-    extras_cols = [c for c in [sensitive_attr, "score_text"] if c in df.columns]
+    if isinstance(sensitive_attr, list): # To avoid errors in case sensitive attributes is empty
+        sensitive_cols = [c for c in sensitive_attr if c]
+    elif sensitive_attr:
+        sensitive_cols = [sensitive_attr]
+    else:
+        sensitive_cols = []
+
+    extras_cols = [c for c in [*sensitive_cols, "score_text"] if c in df.columns]
     extras = df[extras_cols].copy() if extras_cols else None
 
-    always_drop = set(drop_columns) | {target, sensitive_attr}
+    always_drop = set(drop_columns) | {target} | set(sensitive_cols)
     feature_cols = [c for c in df.columns if c not in always_drop]
     return df[feature_cols], y, extras
 
@@ -215,4 +222,11 @@ def split_dev_test(X, y, extras, test_size: float, random_state: int):
     used only for the final assessment. Returns X_dev, X_test, y_dev, y_test, extras_dev,
     extras_test, row-aligned.
     """
-    return train_test_split(X, y, extras, test_size=test_size, random_state=random_state, stratify=y)
+    if extras is not None: # Para evitar o erro de tentar indexar None
+        return train_test_split(
+            X, y, extras, test_size=test_size, random_state=random_state, stratify=y
+        )
+    X_train, X_val, y_train, y_val = train_test_split(
+        X, y, test_size=test_size, random_state=random_state, stratify=y
+    )
+    return X_train, X_val, y_train, y_val, None, None
