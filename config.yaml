@@ -6,34 +6,39 @@ data:
   target: "repeat_purchase_90d"
   sensitive_attr: []          # excluded from model features, used only to audit fairness
   drop_columns: ["ID", "customer_id", "purchase_date", "random_noise"]
+  date_column: "purchase_date"
+  prediction_horizon_days: 90
 
 test_set:
+  method: "temporal"
   size: 0.2
   random_state: 42
 
 cv:
+  method: "sliding_window"
   n_splits: 5
-  shuffle: true
+  train_size: 2500
+  gap_days: 90
+  validation_days: 90
+  shuffle: false
   random_state: 42
   n_jobs: -1
-  metrics: ["roc_auc", "f1", "precision", "recall"]
-  selection_metric: "roc_auc"
+  metrics: ["roc_auc", "f1", "precision", "recall","accuracy", "balanced_accuracy", "average_precision"]
+  selection_metric: "f1"
 
 diagnostics:
   id_column: "ID"
   numeric_text_columns: []
   placeholder_tokens: ["-", "?", "n/a", "N/A", "na", "NA", ""]
   validity_rules: {}
-    
-  canonical_categories: {}
-    
+  canonical_categories: {} 
   redundant_columns: []
 
 preprocessing:
   encoder: "target"      # winner of the 4x4 empirical grid (onehot/ordinal/count/target x none/standard/minmax/robust),
   scaler: "standard"     # scored on accuracy across 15 repeated splits -- see 02_preprocessing.ipynb's grid + paired check
   imputation:
-    numeric_strategy: "median"
+    numeric_strategy: "knn"
     categorical_strategy: "most_frequent"
   numeric_features: ["Total a Pagar", "Total Bruto", "Total Liquido", "Total Imp_", "Total Portes","Total Desc_ Global","Total Desc_ Linha","Custo","N_ Detalhes","invoice_count_current_purchase","days_since_previous_purchase","customer_tenure_days","prior_purchase_count","prior_total_spend","prior_mean_purchase_value","prior_std_purchase_value","prior_min_purchase_value","prior_max_purchase_value","prior_mean_gap_days","prior_std_gap_days","purchase_count_30d","spend_30d","purchase_count_90d","spend_90d","purchase_count_180d","spend_180d","purchase_count_365d","spend_365d"]
   categorical_features: ["payment_type", "salesperson", "commercial_zone", "transport_method", "warehouse", "document_series"]
@@ -44,10 +49,12 @@ model:
     random_state: 42
 
 tuning:
-  enabled: false
+  enabled: true
   n_trials: 50
   n_splits: 3
   n_jobs: 1
+  train_size: 700
+  validation_days: 90
   random_state: 42
   search_spaces:
     decision_tree:
@@ -84,7 +91,7 @@ tuning:
       model__learning_rate: {type: float, low: 0.01, high: 1.0, log: true}
 
 feature_selection:
-  enabled: false
+  enabled: true
   min_votes: 2
   random_state: 42
   search_space:
@@ -96,7 +103,7 @@ anomaly_config:
     "random_state": 42            # isolation_forest
 
 testing:
-  enabled: true
+  enabled: false
   path: "data/raw/test.csv"
   predictions_output: "results/submission.csv"
 

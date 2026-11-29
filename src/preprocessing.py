@@ -11,7 +11,7 @@ import pandas as pd
 from sklearn.compose import ColumnTransformer
 from sklearn.pipeline import Pipeline
 from sklearn.impute import SimpleImputer
-from sklearn.model_selection import StratifiedKFold, train_test_split
+from sklearn.model_selection import StratifiedKFold, train_test_split, BaseCrossValidator
 from sklearn.preprocessing import (
     OneHotEncoder, OrdinalEncoder, TargetEncoder, StandardScaler, MinMaxScaler, RobustScaler,
 )
@@ -56,7 +56,7 @@ def _canonicalize_categories(df: pd.DataFrame, columns_and_maps: dict, placehold
     return out
 
 
-def clean_dataset(df: pd.DataFrame, diagnostics_config: dict) -> pd.DataFrame:
+def clean_dataset(df: pd.DataFrame, diagnostics_config: dict, data_config: dict) -> pd.DataFrame:
     """
     Applies the cleaning rules in `diagnostics_config`: placeholder tokens and domain-rule
     violations become NaN, category spellings are canonicalized and redundant columns are
@@ -71,6 +71,14 @@ def clean_dataset(df: pd.DataFrame, diagnostics_config: dict) -> pd.DataFrame:
 
     flag_invalid_values(out, diagnostics_config.get("validity_rules", {}))
     out = _canonicalize_categories(out, diagnostics_config.get("canonical_categories", {}), placeholder_tokens)
+
+    date_column = data_config.get("date_column")
+
+    if date_column and date_column in out.columns:
+        out[date_column] = pd.to_datetime(
+            out[date_column],
+            errors="coerce"
+        )
 
     columns_to_drop = [c for c in diagnostics_config.get("redundant_columns", []) if c in out.columns]
     return out.drop(columns=columns_to_drop)
@@ -115,7 +123,17 @@ def split_features_target(df: pd.DataFrame, data_config: dict, mnar_indicator_so
     else:
         sensitive_cols = []
 
-    extras_cols = [c for c in [*sensitive_cols, "score_text"] if c in df.columns]
+    date_column = data_config.get("date_column")
+
+    extras_cols = [
+        c for c in [
+            *sensitive_cols,
+            "score_text",
+            date_column
+        ]
+        if c in df.columns
+    ]
+
     extras = df[extras_cols].copy() if extras_cols else None
 
     always_drop = set(drop_columns) | {target} | set(sensitive_cols)
@@ -216,17 +234,173 @@ def build_preprocessor(preprocessing_config: dict) -> ColumnTransformer:
         ("indicators", "passthrough", indicator_cols),
     ])
 
-def split_dev_test(X, y, extras, test_size: float, random_state: int):
-    """
-    Stratified split into a development set, used for every decision, and a locked test set,
-    used only for the final assessment. Returns X_dev, X_test, y_dev, y_test, extras_dev,
-    extras_test, row-aligned.
-    """
-    if extras is not None: # Para evitar o erro de tentar indexar None
-        return train_test_split(
-            X, y, extras, test_size=test_size, random_state=random_state, stratify=y
+def split_dev_test(X, y, extras, config):
+    '''
+        Baseline do chat para ser usado por agora, para voltar à versão anterior usar a da pipeline da aula
+    '''
+
+    test_config = config["test_set"]
+
+    method = test_config["method"]
+    test_size = test_config["size"]
+    random_state = test_config["random_state"]
+
+    if not 0 < test_size < 1:
+        raise ValueError("Invalid test size.")
+
+    if method == "stratified":
+
+        if extras is not None:
+            return train_test_split(
+                X, y, extras,
+                test_size=test_size,
+                random_state=random_state,
+                stratify=y
+            )
+
+        return (
+            *train_test_split(
+                X, y,
+                test_size=test_size,
+                random_state=random_state,
+                stratify=y
+            ),
+            None, None
         )
-    X_train, X_val, y_train, y_val = train_test_split(
-        X, y, test_size=test_size, random_state=random_state, stratify=y
-    )
-    return X_train, X_val, y_train, y_val, None, None
+
+    elif method == "temporal":
+
+        date_column = config["data"]["date_column"]
+        gap_days = config["cv"]["gap_days"]
+
+        dates = extras[date_column].dropna()
+
+        dates = dates.sort_values(kind="stable")
+
+        position = int(len(dates) * (1 - test_size))
+
+        test_start = dates.iloc[position].normalize()
+
+        train_end = (
+            test_start - pd.Timedelta(days=gap_days)
+        )
+
+        dev_idx = dates.index[dates < train_end]
+
+        test_idx = dates.index[dates >= test_start]
+
+        if len(dev_idx) == 0 or len(test_idx) == 0:
+            raise ValueError("Empty temporal holdout.")
+
+        return (
+            X.loc[dev_idx],
+            X.loc[test_idx],
+            y.loc[dev_idx],
+            y.loc[test_idx],
+            extras.loc[dev_idx],
+            extras.loc[test_idx]
+        )
+
+    raise ValueError(f"Unknown split method: {method}")
+
+
+def build_cv(X, y, extras, config):
+
+    cv_config = config["cv"]
+
+    method = cv_config["method"]
+    n_splits = cv_config["n_splits"]
+
+    if method == "stratified":
+
+        shuffle = cv_config["shuffle"]
+
+        cv = StratifiedKFold(
+            n_splits=n_splits,
+            shuffle=shuffle,
+            random_state=(
+                cv_config["random_state"]
+                if shuffle else None
+            )
+        )
+
+        return list(cv.split(X, y))
+
+    elif method == "sliding_window":
+
+        date_column = config["data"]["date_column"]
+
+        train_size = cv_config["train_size"]
+        gap_days = cv_config["gap_days"]
+        validation_days = cv_config["validation_days"]
+
+        if gap_days < config["data"]["prediction_horizon_days"]:
+            raise ValueError("Insufficient temporal gap.")
+
+        if min(n_splits, train_size, validation_days) <= 0:
+            raise ValueError("Invalid CV parameters.")
+
+        dates = extras.loc[X.index, date_column]
+
+        if dates.isna().any():
+            raise ValueError("Invalid dates in CV dataset.")
+
+        gap = pd.Timedelta(days=gap_days)
+        window = pd.Timedelta(days=validation_days)
+
+        end = dates.max().normalize() + pd.Timedelta(days=1)
+
+        start = end - n_splits * window
+
+        splits = []
+
+        for fold in range(n_splits):
+
+            val_start = start + fold * window
+            val_end = val_start + window
+
+            train_end = val_start - gap
+
+            train_idx = np.flatnonzero(
+                (dates < train_end).to_numpy()
+            )
+
+            order = np.argsort(
+                dates.iloc[train_idx].to_numpy(),
+                kind="stable"
+            )
+
+            train_idx = train_idx[order]
+
+            if len(train_idx) < train_size:
+                raise ValueError(
+                    f"Fold {fold + 1}: insufficient training rows."
+                )
+
+            train_idx = train_idx[-train_size:]
+
+            val_idx = np.flatnonzero(
+                (
+                    (dates >= val_start)
+                    & (dates < val_end)
+                ).to_numpy()
+            )
+
+            if len(val_idx) == 0:
+                raise ValueError(
+                    f"Fold {fold + 1}: empty validation set."
+                )
+
+            if (
+                y.iloc[train_idx].nunique() < 2
+                or y.iloc[val_idx].nunique() < 2
+            ):
+                raise ValueError(
+                    f"Fold {fold + 1}: missing target class."
+                )
+
+            splits.append((train_idx, val_idx))
+
+        return splits
+
+    raise ValueError(f"Unknown CV method: {method}")

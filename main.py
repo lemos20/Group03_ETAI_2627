@@ -19,7 +19,7 @@ import os
 import joblib
 
 from src.data import load_data
-from src.preprocessing import clean_dataset, drop_duplicate_rows, split_features_target, split_dev_test
+from src.preprocessing import clean_dataset, drop_duplicate_rows, split_features_target, split_dev_test, build_cv
 from src.model import build_pipeline
 from src.evaluate import cross_validate_pipeline, cv_report, oof_classification_report, fairness_report, build_scorers, corrected_paired_test
 from src.tuning import tune_pipeline, nested_cross_validate, tuning_report
@@ -38,22 +38,35 @@ def main():
     model_type = config["model"]["type"]
 
     df_raw = load_data(config["data"]["path"])
-    df_clean = clean_dataset(df_raw, config["diagnostics"])
-    df_clean = drop_duplicate_rows(df_clean, config["diagnostics"].get("id_column"))
 
-    mnar_sources = config["preprocessing"].get("mnar_indicator_sources", [])
-    X, y, extras = split_features_target(df_clean, config["data"], mnar_sources)
-
-    # From here on, every decision uses the development set only; the test set stays locked.
-    X_dev, X_test, y_dev, y_test, extras_dev, extras_test = split_dev_test(
-        X, y, extras,
-        test_size=config["test_set"]["size"],
-        random_state=config["test_set"]["random_state"],
+    df_clean = clean_dataset(
+        df_raw,
+        config["diagnostics"],
+        config["data"]
     )
+
+    df_clean = drop_duplicate_rows(
+        df_clean,
+        config["diagnostics"].get("id_column")
+    )
+
+    mnar_sources = config["preprocessing"].get(
+        "mnar_indicator_sources", []
+    )
+
+    X, y, extras = split_features_target(
+        df_clean,
+        config["data"],
+        mnar_sources
+    )
+
+    X_dev, X_test, y_dev, y_test, extras_dev, extras_test = (
+        split_dev_test(X, y, extras, config)
+    )
+
     cv_config = config["cv"]
-    shuffle = cv_config.get("shuffle", True)
-    cv = StratifiedKFold(n_splits=cv_config["n_splits"], shuffle=shuffle,
-                         random_state=cv_config.get("random_state") if shuffle else None)
+
+    cv = build_cv(X_dev, y_dev, extras_dev, config)
     metrics = cv_config["metrics"]
     selection_metric = cv_config["selection_metric"]
     scorers = build_scorers(metrics)
@@ -97,18 +110,17 @@ def main():
         n_trials = tuning_config["n_trials"]
         tuning_seed = tuning_config["random_state"]
         optuna.logging.set_verbosity(optuna.logging.WARNING)
-        inner_cv = StratifiedKFold(n_splits=tuning_config["n_splits"], shuffle=True, random_state=tuning_seed)
 
         # Honest estimate on the same outer folds; its out-of-fold probabilities feed the reports.
         print(f"\nTuning ({n_trials} trials, nested CV) ... this takes a while", flush=True)
-        final_scores, oof_proba = nested_cross_validate(
-            pipeline, X_dev, y_dev, cv, inner_cv, scorers, selection_metric,
-            search_space, n_trials, tuning_seed, n_jobs=n_jobs,
-        )
+        final_scores, oof_proba = nested_cross_validate(pipeline,X_dev,y_dev,extras_dev,cv,config,scorers,selection_metric,search_space,n_trials,tuning_seed,n_jobs=n_jobs)
         print(f"  {selection_metric}: {final_scores['validation'].mean():.3f} ± "
               f"{final_scores['validation'].std(ddof=1):.3f}   (honest estimate of the tuned model)")
         report += "\n\n" + cv_report(final_scores, metrics, selection_metric,
                                      "Nested cross-validation (the tuning procedure, estimated honestly)")
+        inner_config = {**config,"cv": {**cv_config,"n_splits": tuning_config["n_splits"],"train_size": tuning_config["train_size"],"validation_days": tuning_config["validation_days"],"random_state": tuning_seed}}
+
+        inner_cv = build_cv(X_dev,y_dev,extras_dev,inner_config)
 
         # The hyperparameters that are kept: the same procedure, once, on all development rows.
         pipeline, study = tune_pipeline(pipeline, X_dev, y_dev, inner_cv, scorers[selection_metric],
@@ -133,7 +145,7 @@ def main():
     if ext_test_cfg.get("enabled", False):
         ext_path = ext_test_cfg["path"]
         df_ext_raw = load_data(ext_path)
-        df_ext_clean = clean_dataset(df_ext_raw, config["diagnostics"])
+        df_ext_clean = clean_dataset(df_ext_raw, config["diagnostics"], config["data"])
         target_col = config["data"]["target"]
 
         if target_col in df_ext_clean.columns:
@@ -164,7 +176,6 @@ def main():
             os.makedirs(os.path.dirname(out_path) or ".", exist_ok=True)
             pd.DataFrame({
                 "id": df_ext_raw[config["diagnostics"]["id_column"]],
-                "proba": ext_proba,
                 "pred": (ext_proba >= 0.5).astype(int),
             }).to_csv(out_path, index=False)
             msg = f"\nExternal test ({ext_path}): predictions saved to {out_path}\n"

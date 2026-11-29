@@ -10,8 +10,9 @@ import numpy as np
 import optuna
 import pandas as pd
 from sklearn.base import clone
-from sklearn.metrics import get_scorer
+from sklearn.metrics import f1_score, get_scorer
 from sklearn.model_selection import cross_val_score
+from .preprocessing import build_cv
 
 
 def tune_pipeline(pipeline, X, y, cv, scorer, search_space: dict, n_trials: int,
@@ -49,32 +50,33 @@ def tune_pipeline(pipeline, X, y, cv, scorer, search_space: dict, n_trials: int,
     return best_pipeline, study
 
 
-def nested_cross_validate(pipeline, X, y, outer_cv, inner_cv, scorers: dict, selection_metric: str,
-                          search_space: dict, n_trials: int, random_state: int, n_jobs: int = 1):
-    """
-    Honest estimate of the tuning procedure. For every outer fold: tune on the outer-training
-    rows (`tune_pipeline` with `inner_cv`, on `selection_metric`), refit the best pipeline on
-    them, and score it on the outer-validation rows, which took no part in the tuning.
-
-    Returns (fold_scores, oof_proba), as `cross_validate_pipeline` does, with two extra kinds
-    of columns: `inner_best` (the tuning score inside that fold) and the hyperparameters chosen.
-    """
+def nested_cross_validate(pipeline, X, y, extras, outer_cv,config, scorers, selection_metric,search_space, n_trials, random_state,n_jobs=1):
     rows = []
-    oof_proba = np.empty(len(X))
-    for fold, (train_idx, val_idx) in enumerate(outer_cv.split(X, y), start=1):
-        X_train, y_train = X.iloc[train_idx], y.iloc[train_idx]
-        X_val, y_val = X.iloc[val_idx], y.iloc[val_idx]
+    oof_proba = np.full(len(X), np.nan)
 
-        best_pipeline, study = tune_pipeline(pipeline, X_train, y_train, inner_cv, scorers[selection_metric],
-                                             search_space, n_trials, random_state, n_jobs)
+    tuning_config = config["tuning"]
+
+    inner_config = {**config,"cv": {**config["cv"],"n_splits": tuning_config["n_splits"],"train_size": tuning_config["train_size"],"validation_days": tuning_config["validation_days"],"random_state": tuning_config["random_state"]}}
+
+    for fold, (train_idx, val_idx) in enumerate(outer_cv, start=1):
+        X_train = X.iloc[train_idx]
+        y_train = y.iloc[train_idx]
+        X_val = X.iloc[val_idx]
+        y_val = y.iloc[val_idx]
+
+        extras_train = (
+            extras.iloc[train_idx]
+            if extras is not None else None
+        )
+
+        inner_cv = build_cv(X_train, y_train, extras_train, inner_config)
+        best_pipeline, study = tune_pipeline(pipeline, X_train, y_train, inner_cv, scorers[selection_metric], search_space, n_trials, random_state, n_jobs)
         best_pipeline.fit(X_train, y_train)
-
         train_score = scorers[selection_metric](best_pipeline, X_train, y_train)
         val_scores = {name: scorer(best_pipeline, X_val, y_val) for name, scorer in scorers.items()}
         oof_proba[val_idx] = best_pipeline.predict_proba(X_val)[:, 1]
-        rows.append({"fold": fold, "train": train_score, "validation": val_scores[selection_metric],
-                     "gap": train_score - val_scores[selection_metric], **val_scores,
-                     "inner_best": study.best_value, **study.best_params})
+        rows.append({"fold": fold,"train": train_score,"validation": val_scores[selection_metric],"gap": train_score - val_scores[selection_metric],**val_scores,"inner_best": study.best_value,**study.best_params})
+
     return pd.DataFrame(rows), oof_proba
 
 

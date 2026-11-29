@@ -32,14 +32,14 @@ def cross_validate_pipeline(pipeline, X, y, cv, scorers: dict, selection_metric:
     """
     scores = cross_validate(pipeline, X, y, cv=cv, scoring=scorers, return_train_score=True,
                             return_estimator=True, return_indices=True, n_jobs=n_jobs)
-    fold_scores = pd.DataFrame({"fold": range(1, cv.get_n_splits() + 1)})
+    fold_scores = pd.DataFrame({"fold": range(1, len(cv) + 1)})
     fold_scores["train"] = scores[f"train_{selection_metric}"]
     fold_scores["validation"] = scores[f"test_{selection_metric}"]
     fold_scores["gap"] = fold_scores["train"] - fold_scores["validation"]
     for name in scorers:
         fold_scores[name] = scores[f"test_{name}"]
     
-    oof_proba = np.empty(len(X))
+    oof_proba = np.full(len(X), np.nan)
     for model, val_idx in zip(scores["estimator"], scores["indices"]["test"]):
         oof_proba[val_idx] = model.predict_proba(X.iloc[val_idx])[:, 1]
     return fold_scores, oof_proba
@@ -47,7 +47,7 @@ def cross_validate_pipeline(pipeline, X, y, cv, scorers: dict, selection_metric:
 def cv_report(fold_scores: pd.DataFrame, metrics: list, selection_metric: str, title: str) -> str:
     """Per-fold table and the mean and std of every metric, as text."""
     lines = [
-        f"{title} ({len(fold_scores)} stratified folds, selection metric: {selection_metric})",
+        f"{title} ({len(fold_scores)} folds, selection metric: {selection_metric})",
         "",
         fold_scores.to_string(index=False, float_format=lambda v: f"{v:.3f}"),
         "",
@@ -77,6 +77,10 @@ def corrected_paired_test(scores_a, scores_b, test_train_ratio: float) -> dict:
 
 def oof_classification_report(y_true, oof_proba, threshold: float = 0.5) -> str:
     """Confusion matrix and classification report of the out-of-fold predictions, as text."""
+    valid = np.isfinite(oof_proba)
+
+    y_true = np.asarray(y_true)[valid]
+    oof_proba = oof_proba[valid]
     y_pred = (oof_proba >= threshold).astype(int)
     cm = pd.DataFrame(confusion_matrix(y_true, y_pred), index=["true 0", "true 1"],
                       columns=["predicted 0", "predicted 1"])
@@ -92,6 +96,11 @@ def fairness_report(y_true, oof_proba, extras: pd.DataFrame, sensitive_attr: str
     score (`score_text` other than "Low" counts as predicted to reoffend), on the same rows.
     Rows with an unknown group are reported as "unknown". A simple check, not a full audit.
     """
+    valid = np.isfinite(oof_proba)
+
+    y_true = np.asarray(y_true)[valid]
+    oof_proba = oof_proba[valid]
+    extras = extras.iloc[np.flatnonzero(valid)].copy()
     if extras is None or not sensitive_attr or sensitive_attr not in extras.columns:
         return "Fairness report skipped (no sensitive_attr configured)."
     
