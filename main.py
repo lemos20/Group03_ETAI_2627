@@ -27,7 +27,23 @@ from src.results import save_run, save_scores
 
 def load_config(path: str = "config.yaml") -> dict:
     with open(path, "r") as f:
-        return yaml.safe_load(f)
+        config = yaml.safe_load(f)
+
+    # Resolve only the selected model so the factory, reports and scoreboard
+    # continue to receive the same {"type": ..., "params": ...} structure.
+    # Older standalone configs with model.params still work.
+    if "models" in config:
+        selected = config["model"]["type"]
+        available = config["models"]
+        if selected not in available:
+            raise ValueError(f"No parameters configured for model {selected!r}. "
+                             f"Available models: {list(available)}")
+        config["model"] = {
+            "type": selected,
+            "params": dict(available[selected].get("params") or {}),
+        }
+
+    return config
 
 
 def main():
