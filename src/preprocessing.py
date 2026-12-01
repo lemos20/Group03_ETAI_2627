@@ -235,20 +235,16 @@ def build_preprocessor(preprocessing_config: dict) -> ColumnTransformer:
     ])
 
 def split_dev_test(X, y, extras, config):
-    '''
-        Baseline do chat para ser usado por agora, para voltar à versão anterior usar a da pipeline da aula
-    '''
+    """Reserve the configured holdout and keep only eligible development rows."""
 
     test_config = config["test_set"]
 
     method = test_config["method"]
-    test_size = test_config["size"]
-    random_state = test_config["random_state"]
-
-    if not 0 < test_size < 1:
-        raise ValueError("Invalid test size.")
-
     if method == "stratified":
+        test_size = test_config["size"]
+        random_state = test_config["random_state"]
+        if not 0 < test_size < 1:
+            raise ValueError("Invalid test size.")
 
         if extras is not None:
             return train_test_split(
@@ -273,21 +269,16 @@ def split_dev_test(X, y, extras, config):
         date_column = config["data"]["date_column"]
         gap_days = config["cv"]["gap_days"]
 
-        dates = extras[date_column].dropna()
-
-        dates = dates.sort_values(kind="stable")
-
-        position = int(len(dates) * (1 - test_size))
-
-        test_start = dates.iloc[position].normalize()
-
-        train_end = (
-            test_start - pd.Timedelta(days=gap_days)
-        )
-
-        dev_idx = dates.index[dates < train_end]
-
-        test_idx = dates.index[dates >= test_start]
+        if gap_days < config["data"]["prediction_horizon_days"]:
+            raise ValueError("Holdout gap must cover the prediction horizon.")
+        test_start = pd.Timestamp(test_config["validation_start"]).normalize()
+        test_end = pd.Timestamp(test_config["validation_end"]).normalize()
+        if not test_start < test_end:
+            raise ValueError("test_set.validation_end must follow validation_start.")
+        dates = extras.loc[X.index, date_column].dropna().sort_values(kind="stable")
+        last_dev_day = test_start - pd.Timedelta(days=gap_days)
+        dev_idx = dates.index[(dates < test_start) & (dates.dt.normalize() <= last_dev_day)]
+        test_idx = dates.index[(dates >= test_start) & (dates < test_end)]
 
         if len(dev_idx) == 0 or len(test_idx) == 0:
             raise ValueError("Empty temporal holdout.")

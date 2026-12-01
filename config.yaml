@@ -11,8 +11,8 @@ data:
 
 test_set:
   method: "temporal"
-  size: 0.2
-  random_state: 42
+  validation_start: "2024-10-01"  # Inclusive purchase date
+  validation_end: "2025-01-01"    # Exclusive purchase date
 
 cv:
   method: "sliding_window"  # sliding_window | expanding_window | stratified
