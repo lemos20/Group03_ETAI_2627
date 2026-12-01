@@ -1,10 +1,10 @@
-"""Saving each run's report and scoreboard row to disk."""
+"""Saving each run's report to disk."""
 import os
-
+from datetime import datetime
 import pandas as pd
 
 
-def save_run(results_dir: str, run: str, config: dict, report_text: str, command: str = "") -> str:
+def save_run(results_dir: str, run: str, config: dict, report_text: str) -> str:
     """
     Writes the run's settings and full report to `results_dir/run_<run>.txt` (the folder is
     created if needed) and returns the path.
@@ -12,23 +12,25 @@ def save_run(results_dir: str, run: str, config: dict, report_text: str, command
     os.makedirs(results_dir, exist_ok=True)
     path = os.path.join(results_dir, f"run_{run}.txt")
 
-    clf = config["classification"]
-    holdout = clf["holdout"]
-    windows = clf.get("temporal_cv", {}).get("windows", [])
-    preprocessing = config.get("preprocessing", {})
-    imputation = preprocessing.get("imputation", {})
+    cv = config["cv"]
     tuning = config.get("tuning", {})
+    tuning_line = (f"Optuna, {tuning['n_trials']} trials x {tuning['n_splits']} folds, nested CV  "
+                   f"random_state={tuning['random_state']}" if tuning.get("enabled") else "off")
+    selection = config.get("feature_selection") or {}
+    selection_line = (f"VoteSelector, min_votes={selection.get('min_votes', 2)} (before tuning)"
+                      if selection.get("enabled") else "off")
     header = (
-        f"Run: {run}   command: {command}\n"
-        f"Target: {clf['target']}   models: {list(clf.get('baselines', {}))}\n"
-        f"Preprocessing: scaler={preprocessing.get('scaler', 'robust')}  "
-        f"numeric imputation={imputation.get('numeric_strategy', 'median')}  "
-        f"categorical imputation={imputation.get('categorical_strategy', 'most_frequent')}\n"
-        f"Temporal CV: {len(windows)} expanding windows, "
-        f"{holdout.get('horizon_days', 90)}-day label gap\n"
-        f"Tuning: {tuning.get('n_trials', '-')} trials, {tuning.get('n_inner_folds', '-')} inner folds, "
-        f"metric={tuning.get('selection_metric', 'roc_auc')}, random_state={tuning.get('random_state')}\n"
-        f"Reserved holdout: [{holdout['validation_start']}, {holdout['validation_end']})\n"
+        f"Run: {run}\n"
+        f"Model: {config['model']['type']}  params={config['model'].get('params')}\n"
+        f"Preprocessing: encoder={config['preprocessing']['encoder']}  "
+        f"scaler={config['preprocessing']['scaler']}\n"
+        f"CV: {cv['n_splits']} stratified folds  shuffle={cv.get('shuffle', True)}  "
+        f"random_state={cv.get('random_state')}\n"
+        f"Metrics: {cv['metrics']}  selection metric: {cv['selection_metric']}\n"
+        f"Feature selection: {selection_line}\n"
+        f"Tuning: {tuning_line}\n"
+        f"Locked test set: size={config['test_set']['size']}  "
+        f"random_state={config['test_set']['random_state']}  (not evaluated)\n"
         + "=" * 60 + "\n\n"
     )
 
@@ -36,6 +38,9 @@ def save_run(results_dir: str, run: str, config: dict, report_text: str, command
         f.write(header + report_text)
     return path
 
+    with open(path, "w") as f:
+        f.write(header + report_text)
+    return path
 
 def save_scores(path: str, row: dict) -> pd.DataFrame:
     """Appends one run to the CSV at `path` (created if needed) and returns all runs."""

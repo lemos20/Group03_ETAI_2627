@@ -1,222 +1,68 @@
-# Configuration file for the ETAI project.
+# Baseline pipeline configuration.
+# Nothing here is hardcoded in the source files below -- everything tunable lives in this one place.
+
 data:
-  train_path: "data/raw/train.csv"
-  test_path: "data/raw/test.csv"
-  clients_path: "data/raw/clientes.csv"
-  submission_path: "data/raw/sample_submission.csv"
+  path: "data/raw/train.csv"
   target: "repeat_purchase_90d"
-  sensitive_attr: null
-  drop_columns: ["ID", "customer_id", "purchase_date", "spend_next_90d"] # not used as features
+  sensitive_attr: []          # excluded from model features, used only to audit fairness
+  drop_columns: ["ID", "customer_id", "purchase_date", "random_noise"]
+  date_column: "purchase_date"
+  prediction_horizon_days: 90
 
-# Locked temporal holdout: never used for model selection.
 test_set:
-  validation_start: "2024-10-01"
-  validation_end: "2025-01-01"
-  horizon_days: 90
+  method: "temporal"
+  size: 0.2
+  random_state: 42
 
-classification:
-  target: repeat_purchase_90d
-  holdout:
-    validation_start: '2024-10-01'
-    validation_end: '2025-01-01'
-    horizon_days: 90
-  # CV windows are quarterly, before the holdout (2024-10-01).
-  # Labels for the latest CV validation day mature by 2024-09-28.
-  temporal_cv:
-    train_window_days: 365
-    windows:
-      - {validation_start: '2023-01-01', validation_end: '2023-04-01'}
-      - {validation_start: '2023-04-01', validation_end: '2023-07-01'}
-      - {validation_start: '2023-07-01', validation_end: '2023-10-01'}
-      - {validation_start: '2023-10-01', validation_end: '2024-01-01'}
-      - {validation_start: '2024-01-01', validation_end: '2024-04-01'}
-      - {validation_start: '2024-04-01', validation_end: '2024-07-01'}
-  baselines:
-    dummy:
-      type: dummy
-      params:
-        strategy: prior
-    logistic_regression:
-      type: logistic_regression
-      params:
-        max_iter: 3000
-        random_state: 42
-    decision_tree:
-      type: decision_tree
-      # Conservative, fixed starting values; these are NOT tuned results.
-      # Keep identical folds and preprocessing to compare with the baselines.
-      params:
-        criterion: gini
-        max_depth: 6
-        min_samples_leaf: 20
-        random_state: 42
-    random_forest:
-      type: random_forest
-      # Untuned bagging baseline; train on the same six temporal folds.
-      params:
-        n_estimators: 200
-        max_features: sqrt
-        min_samples_leaf: 5
-        random_state: 42
-        n_jobs: -1
-    adaboost:
-      type: adaboost
-      # ETAI starting hypothesis: weak stumps and moderated boosting steps.
-      # Not tuned and not imported from the COMPAS experiments.
-      params:
-        max_depth: 1
-        n_estimators: 100
-        learning_rate: 0.5
-        random_state: 42
-    gradient_boosting:
-      type: gradient_boosting
-      # Unmodified sklearn baseline defaults, apart from the random seed.
-      # ETAI performance and hyperparameters must be assessed on temporal CV.
-      params:
-        random_state: 42
-    hist_gradient_boosting:
-      type: hist_gradient_boosting
-      # sklearn's histogram-based implementation, with a reproducible seed.
-      # Keep the shared preprocessor for the initial controlled comparison.
-      params:
-        random_state: 42
-    xgboost:
-      type: xgboost
-      # Keep existing imputation and OneHotEncoder; scaling is unnecessary for trees.
-      preprocessing_overrides:
-        scaler: none
-      params:
-        objective: 'binary:logistic'
-        eval_metric: logloss
-        tree_method: hist
-        n_estimators: 250
-        learning_rate: 0.05
-        max_depth: 3
-        min_child_weight: 5
-        subsample: 0.8
-        colsample_bytree: 0.8
-        reg_lambda: 5.0
-        random_state: 42
-        n_jobs: -1
-        
-# Expanding-window temporal cross-validation.
 cv:
-  windows:
-    - {validation_start: "2023-01-01", validation_end: "2023-04-01"}
-    - {validation_start: "2023-04-01", validation_end: "2023-07-01"}
-    - {validation_start: "2023-07-01", validation_end: "2023-10-01"}
-    - {validation_start: "2023-10-01", validation_end: "2024-01-01"}
-    - {validation_start: "2024-01-01", validation_end: "2024-04-01"}
-    - {validation_start: "2024-04-01", validation_end: "2024-07-01"}
-
-  metrics:
-    - accuracy
-    - balanced_accuracy
-    - precision
-    - recall
-    - f1
-    - fbeta_2
-    - roc_auc
-    - average_precision
-
+  method: "sliding_window"
+  n_splits: 5
+  train_size: 2500
+  gap_days: 90
+  validation_days: 90
+  shuffle: false
+  random_state: 42
+  n_jobs: -1
+  metrics: ["roc_auc", "f1", "precision", "recall","accuracy", "balanced_accuracy", "average_precision"]
   selection_metric: "f1"
-  n_jobs: 1
+
+diagnostics:
+  id_column: "ID"
+  numeric_text_columns: []
+  placeholder_tokens: ["-", "?", "n/a", "N/A", "na", "NA", ""]
+  validity_rules: {}
+  canonical_categories: {} 
+  redundant_columns: []
 
 preprocessing:
-  encoder: "onehot"
-  scaler: "robust"
-
-  numeric_features:
-    - "Total a Pagar"
-    - "Total Bruto"
-    - "Total Liquido"
-    - "Total Imp_"
-    - "Total Portes"
-    - "Total Desc_ Global"
-    - "Total Desc_ Linha"
-    - "Custo"
-    - "N_ Detalhes"
-    - invoice_count_current_purchase
-    - days_since_previous_purchase
-    - customer_tenure_days
-    - prior_purchase_count
-    - prior_total_spend
-    - prior_mean_purchase_value
-    - prior_std_purchase_value
-    - prior_min_purchase_value
-    - prior_max_purchase_value
-    - prior_mean_gap_days
-    - prior_std_gap_days
-    - purchase_count_30d
-    - spend_30d
-    - purchase_count_90d
-    - spend_90d
-    - purchase_count_180d
-    - spend_180d
-    - purchase_count_365d
-    - spend_365d
-
-  categorical_features:
-    - payment_type
-    - salesperson
-    - commercial_zone
-    - transport_method
-    - warehouse
-    - document_series
-
-  mnar_indicator_sources: []
-
-  random_state: 42
-
+  encoder: "target"      # winner of the 4x4 empirical grid (onehot/ordinal/count/target x none/standard/minmax/robust),
+  scaler: "standard"     # scored on accuracy across 15 repeated splits -- see 02_preprocessing.ipynb's grid + paired check
   imputation:
-    numeric_strategy: "median"
+    numeric_strategy: "knn"
     categorical_strategy: "most_frequent"
-    n_neighbors: 5
-    max_iter: 10
-    n_estimators: 50
+  numeric_features: ["Total a Pagar", "Total Bruto", "Total Liquido", "Total Imp_", "Total Portes","Total Desc_ Global","Total Desc_ Linha","Custo","N_ Detalhes","invoice_count_current_purchase","days_since_previous_purchase","customer_tenure_days","prior_purchase_count","prior_total_spend","prior_mean_purchase_value","prior_std_purchase_value","prior_min_purchase_value","prior_max_purchase_value","prior_mean_gap_days","prior_std_gap_days","purchase_count_30d","spend_30d","purchase_count_90d","spend_90d","purchase_count_180d","spend_180d","purchase_count_365d","spend_365d"]
+  categorical_features: ["payment_type", "salesperson", "commercial_zone", "transport_method", "warehouse", "document_series"]
 
 model:
-  type: "logistic_regression"
-  params:
-    {max_iter: 3000, random_state: 42}
-
-  # Available models and initial parameters.
-  # Activate one model at a time by changing type and params.
-
-  # dummy:                  {strategy: prior}
-  # logistic_regression:    {max_iter: 3000, random_state: 42}
-  # naive_bayes:            {}
-  # decision_tree:          {random_state: 42}
-  # random_forest:          {n_estimators: 200, random_state: 42, n_jobs: -1}
-  # oblique_random_forest:  {n_estimators: 200, n_components: 10, random_state: 42, n_jobs: -1}
-  # adaboost:               {max_depth: 1, n_estimators: 200, learning_rate: 1.0, random_state: 42}
-  # gradient_boosting:      {random_state: 42}
-  # hist_gradient_boosting: {random_state: 42}
-  # xgboost:                {n_estimators: 300, learning_rate: 0.05, max_depth: 4, random_state: 42, n_jobs: -1}
-
-# Learned step between preprocessing and the model: keeps the features that at least
-# min_votes of three models (random forest, gradient boosting, L1 logistic regression) choose.
-feature_selection:
-  enabled: false
-  min_votes: 2                                      # 1 (keep almost all) .. 3 (keep only unanimous)
-  random_state: 42
-  search_space:                                     # tuned together with the model when tuning is on
-    select__min_votes: {type: int, low: 1, high: 3}
+  type: "xgboost"   # "logistic_regression" or "decision_tree" or "random_forest" or "dummy" or "oblique_random_forest" or "adaboost" or "gradient_boosting" or "hist_gradient_boosting" or "naive_bayes" or "xgboost"
+  params: 
+    random_state: 42
 
 tuning:
-  enabled: false
-  n_trials: 10
-  n_inner_folds: 3
+  enabled: true
+  n_trials: 50
+  n_splits: 3
+  n_jobs: 1
+  train_size: 700
+  validation_days: 90
   random_state: 42
-
   search_spaces:
-    logistic_regression:
-      model__C: {type: float, low: 0.0001, high: 100.0, log: true}
-      model__class_weight: {type: categorical, choices: [null, "balanced"]}
     decision_tree:
       model__max_depth: {type: int, low: 1, high: 20}
       model__min_samples_leaf: {type: int, low: 1, high: 200, log: true}
       model__criterion: {type: categorical, choices: ["gini", "entropy"]}
+    logistic_regression:
+      model__C: {type: float, low: 0.0001, high: 100, log: true}
     random_forest:
       model__max_depth: {type: int, low: 2, high: 30}
       model__min_samples_leaf: {type: int, low: 1, high: 200, log: true}
@@ -230,31 +76,38 @@ tuning:
       model__n_estimators: {type: int, low: 25, high: 400, log: true}
       model__learning_rate: {type: float, low: 0.01, high: 1.0, log: true}
     gradient_boosting:
-      model__n_estimators: {type: int, low: 25, high: 500, log: true}
-      model__learning_rate: {type: float, low: 0.01, high: 0.5, log: true}
-      model__max_depth: {type: int, low: 1, high: 6}
-      model__min_samples_leaf: {type: int, low: 1, high: 200, log: true}
-      model__subsample: {type: float, low: 0.5, high: 1.0}
-    hist_gradient_boosting:
-      model__max_iter: {type: int, low: 25, high: 500, log: true}
-      model__learning_rate: {type: float, low: 0.01, high: 0.5, log: true}
-      model__max_leaf_nodes: {type: int, low: 2, high: 63, log: true}
-      model__min_samples_leaf: {type: int, low: 5, high: 200, log: true}
-      model__l2_regularization: {type: float, low: 0.000001, high: 10.0, log: true}
-    naive_bayes:
-      model__var_smoothing: {type: float, low: 0.000000000001, high: 0.1, log: true}
-    xgboost:
-      model__n_estimators: {type: int, low: 50, high: 600, log: true}
-      model__learning_rate: {type: float, low: 0.01, high: 0.3, log: true}
       model__max_depth: {type: int, low: 1, high: 8}
-      model__min_child_weight: {type: float, low: 1.0, high: 50.0, log: true}
-      model__subsample: {type: float, low: 0.5, high: 1.0}
-      model__colsample_bytree: {type: float, low: 0.5, high: 1.0}
-      model__reg_lambda: {type: float, low: 0.01, high: 10.0, log: true}
-      model__reg_alpha: {type: float, low: 0.001, high: 10.0, log: true}
-      model__gamma: {type: float, low: 0.0, high: 5.0}
+      model__n_estimators: {type: int, low: 25, high: 400, log: true}
+      model__learning_rate: {type: float, low: 0.01, high: 1.0, log: true}
+    hist_gradient_boosting:
+      model__max_depth: {type: int, low: 1, high: 8}
+      model__n_estimators: {type: int, low: 25, high: 400, log: true}
+      model__learning_rate: {type: float, low: 0.01, high: 1.0, log: true}
+    naive_bayes:
+      model__var_smoothing: {type: float, low: 1e-12, high: 1e-6, log: true}
+    xgboost:
+      model__max_depth: {type: int, low: 1, high: 8}
+      model__n_estimators: {type: int, low: 25, high: 400, log: true}
+      model__learning_rate: {type: float, low: 0.01, high: 1.0, log: true}
+
+feature_selection:
+  enabled: true
+  min_votes: 2
+  random_state: 42
+  search_space:
+    select_min_votes: {type: int, low: 1, high: 3}
+
+anomaly_config:
+    "method": "none"    # none | isolation_forest | lof
+    "n_neighbors": 20             # lof: larger than the largest group of identical rows
+    "random_state": 42            # isolation_forest
+
+testing:
+  enabled: false
+  path: "data/raw/test.csv"
+  predictions_output: "results/submission.csv"
 
 output:
-  results_dir: "results"
-  model_path: "models/model.joblib"                 # the final fitted pipeline, used by predict.py (overwritten each run)
-  scoreboard: "results/runs.csv"                    # one row per run; delete it when the data, cleaning or folds change
+  results_dir: "results"   # each run's full report is saved here as a timestamped .txt file
+  scoreboard: "results/runs.csv"
+  model_path: "models/model.joblib"
