@@ -19,9 +19,7 @@ def inner_cv_config(config):
     """Use the outer strategy and gap with the tuning fold settings."""
     cv = config["cv"].copy()
     tuning = config["tuning"]
-    cv.update(n_splits=tuning["n_splits"], random_state=tuning["random_state"])
-    if cv["method"] in ("expanding_window", "sliding_window"):
-        cv["validation_days"] = tuning["validation_days"]
+    cv.update(n_splits=tuning["n_splits"], validation_days=tuning["validation_days"])
     if cv["method"] == "sliding_window":
         cv["train_size"] = tuning["train_size"]
     return {**config, "cv": cv}
@@ -79,7 +77,10 @@ def nested_cross_validate(pipeline, X, y, extras, outer_cv,config, scorers, sele
             if extras is not None else None
         )
 
-        inner_cv = build_cv(X_train, y_train, extras_train, inner_config)
+        date_column = config["data"]["date_column"]
+        outer_validation_start = extras.iloc[val_idx][date_column].min()
+        inner_cv = build_cv(X_train, y_train, extras_train, inner_config,
+                            labels_known_by=outer_validation_start)
         best_pipeline, study = tune_pipeline(pipeline, X_train, y_train, inner_cv, scorers[selection_metric], search_space, n_trials, random_state, n_jobs)
         best_pipeline.fit(X_train, y_train)
         train_score = scorers[selection_metric](best_pipeline, X_train, y_train)

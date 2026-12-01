@@ -11,7 +11,7 @@ import pandas as pd
 from sklearn.compose import ColumnTransformer
 from sklearn.pipeline import Pipeline
 from sklearn.impute import SimpleImputer
-from sklearn.model_selection import StratifiedKFold, train_test_split, BaseCrossValidator
+from sklearn.model_selection import StratifiedKFold  # TargetEncoder internal cross-fitting only
 from sklearn.preprocessing import (
     OneHotEncoder, OrdinalEncoder, TargetEncoder, StandardScaler, MinMaxScaler, RobustScaler,
 )
@@ -235,164 +235,101 @@ def build_preprocessor(preprocessing_config: dict) -> ColumnTransformer:
     ])
 
 def split_dev_test(X, y, extras, config):
-    """Reserve the configured holdout and keep only eligible development rows."""
-
+    """Reserve a temporal holdout; only mature training labels are eligible."""
     test_config = config["test_set"]
+    if test_config.get("method", "temporal") != "temporal":
+        raise ValueError("Only temporal holdout is supported.")
 
-    method = test_config["method"]
-    if method == "stratified":
-        test_size = test_config["size"]
-        random_state = test_config["random_state"]
-        if not 0 < test_size < 1:
-            raise ValueError("Invalid test size.")
+    date_column = config["data"]["date_column"]
+    gap_days = config["cv"]["gap_days"]
+    if gap_days < config["data"]["prediction_horizon_days"]:
+        raise ValueError("Holdout gap must cover the prediction horizon.")
 
-        if extras is not None:
-            return train_test_split(
-                X, y, extras,
-                test_size=test_size,
-                random_state=random_state,
-                stratify=y
-            )
+    test_start = pd.Timestamp(test_config["validation_start"]).normalize()
+    test_end = pd.Timestamp(test_config["validation_end"]).normalize()
+    if not test_start < test_end:
+        raise ValueError("test_set.validation_end must follow validation_start.")
 
-        return (
-            *train_test_split(
-                X, y,
-                test_size=test_size,
-                random_state=random_state,
-                stratify=y
-            ),
-            None, None
-        )
+    dates = pd.to_datetime(extras.loc[X.index, date_column], errors="coerce").dt.normalize()
+    dates = dates.dropna().sort_values(kind="stable")
+    last_dev_day = test_start - pd.Timedelta(days=gap_days)
+    dev_idx = dates.index[dates <= last_dev_day]
+    test_idx = dates.index[(dates >= test_start) & (dates < test_end)]
 
-    elif method == "temporal":
+    if len(dev_idx) == 0 or len(test_idx) == 0:
+        raise ValueError("Empty temporal holdout.")
 
-        date_column = config["data"]["date_column"]
-        gap_days = config["cv"]["gap_days"]
-
-        if gap_days < config["data"]["prediction_horizon_days"]:
-            raise ValueError("Holdout gap must cover the prediction horizon.")
-        test_start = pd.Timestamp(test_config["validation_start"]).normalize()
-        test_end = pd.Timestamp(test_config["validation_end"]).normalize()
-        if not test_start < test_end:
-            raise ValueError("test_set.validation_end must follow validation_start.")
-        dates = extras.loc[X.index, date_column].dropna().sort_values(kind="stable")
-        last_dev_day = test_start - pd.Timedelta(days=gap_days)
-        dev_idx = dates.index[(dates < test_start) & (dates.dt.normalize() <= last_dev_day)]
-        test_idx = dates.index[(dates >= test_start) & (dates < test_end)]
-
-        if len(dev_idx) == 0 or len(test_idx) == 0:
-            raise ValueError("Empty temporal holdout.")
-
-        return (
-            X.loc[dev_idx],
-            X.loc[test_idx],
-            y.loc[dev_idx],
-            y.loc[test_idx],
-            extras.loc[dev_idx],
-            extras.loc[test_idx]
-        )
-
-    raise ValueError(f"Unknown split method: {method}")
+    return (
+        X.loc[dev_idx], X.loc[test_idx],
+        y.loc[dev_idx], y.loc[test_idx],
+        extras.loc[dev_idx], extras.loc[test_idx],
+    )
 
 
-def build_cv(X, y, extras, config):
+def build_cv(X, y, extras, config, labels_known_by=None):
+    """Build chronological folds with mature labels and positional indices.
 
+    Sliding windows keep the latest train_size eligible purchase rows.
+    Expanding windows keep all eligible purchase rows.
+    Validation windows are consecutive, non-overlapping calendar-day intervals.
+    """
     cv_config = config["cv"]
-
     method = cv_config["method"]
+    if method not in ("sliding_window", "expanding_window"):
+        raise ValueError(f"Unknown temporal CV method: {method}")
+
     n_splits = cv_config["n_splits"]
+    date_column = config["data"]["date_column"]
+    gap_days = cv_config["gap_days"]
+    horizon_days = config["data"]["prediction_horizon_days"]
+    validation_days = cv_config["validation_days"]
+    if gap_days < horizon_days:
+        raise ValueError("Insufficient temporal gap.")
+    if min(n_splits, validation_days) <= 0:
+        raise ValueError("Invalid CV parameters.")
+    if method == "sliding_window" and cv_config["train_size"] <= 0:
+        raise ValueError("Sliding-window train_size must be positive.")
 
-    if method == "stratified":
+    dates = pd.to_datetime(extras.loc[X.index, date_column], errors="coerce").dt.normalize()
+    if dates.empty or dates.isna().any():
+        raise ValueError("Empty CV dataset or invalid dates.")
 
-        shuffle = cv_config["shuffle"]
+    gap = pd.Timedelta(days=gap_days)
+    horizon = pd.Timedelta(days=horizon_days)
+    day = pd.Timedelta(days=1)
+    window = pd.Timedelta(days=validation_days)
+    cutoff = pd.Timestamp(labels_known_by).normalize() if labels_known_by is not None else None
+    if cutoff is not None and (dates + horizon > cutoff).any():
+        raise ValueError("CV dataset contains labels not mature by the modelling cutoff.")
 
-        cv = StratifiedKFold(
-            n_splits=n_splits,
-            shuffle=shuffle,
-            random_state=(
-                cv_config["random_state"]
-                if shuffle else None
-            )
-        )
+    end = dates.max() + day
+    start = end - n_splits * window
+    splits = []
 
-        return list(cv.split(X, y))
+    for fold in range(n_splits):
+        val_start = start + fold * window
+        val_end = val_start + window
+        if cutoff is not None and val_end - day + horizon > cutoff:
+            raise ValueError(f"Fold {fold + 1}: validation labels are not mature by cutoff.")
 
-    elif method in ("sliding_window", "expanding_window"):
+        # Same inclusive maturity boundary as temporal holdout and reference.
+        train_end = val_start - gap
+        train_idx = np.flatnonzero((dates <= train_end).to_numpy())
+        order = np.argsort(dates.iloc[train_idx].to_numpy(), kind="stable")
+        train_idx = train_idx[order]
 
-        date_column = config["data"]["date_column"]
+        if method == "sliding_window":
+            train_size = cv_config["train_size"]
+            if len(train_idx) < train_size:
+                raise ValueError(f"Fold {fold + 1}: insufficient training rows.")
+            train_idx = train_idx[-train_size:]
 
-        gap_days = cv_config["gap_days"]
-        validation_days = cv_config["validation_days"]
+        val_idx = np.flatnonzero(((dates >= val_start) & (dates < val_end)).to_numpy())
+        if len(train_idx) == 0 or len(val_idx) == 0:
+            raise ValueError(f"Fold {fold + 1}: empty train or validation set.")
+        if y.iloc[train_idx].nunique() < 2 or y.iloc[val_idx].nunique() < 2:
+            raise ValueError(f"Fold {fold + 1}: missing target class.")
 
-        if gap_days < config["data"]["prediction_horizon_days"]:
-            raise ValueError("Insufficient temporal gap.")
+        splits.append((train_idx, val_idx))
 
-        if min(n_splits, validation_days) <= 0:
-            raise ValueError("Invalid CV parameters.")
-
-        if method == "sliding_window" and cv_config["train_size"] <= 0:
-            raise ValueError("Sliding-window train_size must be positive.")
-
-        dates = extras.loc[X.index, date_column]
-
-        if dates.isna().any():
-            raise ValueError("Invalid dates in CV dataset.")
-
-        gap = pd.Timedelta(days=gap_days)
-        window = pd.Timedelta(days=validation_days)
-
-        end = dates.max().normalize() + pd.Timedelta(days=1)
-
-        start = end - n_splits * window
-
-        splits = []
-
-        for fold in range(n_splits):
-
-            val_start = start + fold * window
-            val_end = val_start + window
-
-            train_end = val_start - gap
-
-            train_idx = np.flatnonzero(
-                (dates < train_end).to_numpy()
-            )
-
-            order = np.argsort(
-                dates.iloc[train_idx].to_numpy(),
-                kind="stable"
-            )
-
-            train_idx = train_idx[order]
-
-            if method == "sliding_window":
-                train_size = cv_config["train_size"]
-                if len(train_idx) < train_size:
-                    raise ValueError(f"Fold {fold + 1}: insufficient training rows.")
-                train_idx = train_idx[-train_size:]
-
-            val_idx = np.flatnonzero(
-                (
-                    (dates >= val_start)
-                    & (dates < val_end)
-                ).to_numpy()
-            )
-
-            if len(val_idx) == 0:
-                raise ValueError(
-                    f"Fold {fold + 1}: empty validation set."
-                )
-
-            if (
-                y.iloc[train_idx].nunique() < 2
-                or y.iloc[val_idx].nunique() < 2
-            ):
-                raise ValueError(
-                    f"Fold {fold + 1}: missing target class."
-                )
-
-            splits.append((train_idx, val_idx))
-
-        return splits
-
-    raise ValueError(f"Unknown CV method: {method}")
+    return splits

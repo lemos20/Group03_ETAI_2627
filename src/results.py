@@ -20,24 +20,14 @@ def save_run(results_dir: str, run: str, config: dict, report_text: str) -> str:
     selection_line = (f"VoteSelector, min_votes={selection.get('min_votes', 2)} (before tuning)"
                       if selection.get("enabled") else "off")
     test_set = config["test_set"]
-    if test_set["method"] == "temporal":
-        test_line = (
-            f"Locked temporal test set: [{test_set['validation_start']}, "
-            f"{test_set['validation_end']})  gap_days={cv['gap_days']}  (not evaluated)"
-        )
-    else:
-        test_line = (
-            f"Locked stratified test set: size={test_set['size']}  "
-            f"random_state={test_set['random_state']}  (not evaluated)"
-        )
-
-    cv_line = f"CV: {cv['n_splits']} {cv['method']} folds"
-    if cv["method"] in ("sliding_window", "expanding_window"):
-        cv_line += f"  gap_days={cv['gap_days']}  validation_days={cv['validation_days']}"
-        if cv["method"] == "sliding_window":
-            cv_line += f"  train_size={cv['train_size']}"
-    else:
-        cv_line += f"  shuffle={cv.get('shuffle', True)}  random_state={cv.get('random_state')}"
+    test_line = (
+        f"Locked temporal test set: [{test_set['validation_start']}, "
+        f"{test_set['validation_end']})  gap_days={cv['gap_days']}  (not evaluated)"
+    )
+    cv_line = (f"CV: {cv['n_splits']} {cv['method']} folds"
+               f"  gap_days={cv['gap_days']}  validation_days={cv['validation_days']}")
+    if cv["method"] == "sliding_window":
+        cv_line += f"  train_size={cv['train_size']}"
 
     header = (
         f"Run: {run}\n"

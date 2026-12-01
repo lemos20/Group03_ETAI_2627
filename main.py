@@ -9,7 +9,6 @@ load config -> load and clean data -> drop duplicate rows (training only) -> fea
 import optuna
 from sklearn.metrics import roc_auc_score
 import yaml
-from sklearn.model_selection import StratifiedKFold
 from datetime import datetime
 import tempfile
 import shutil
@@ -66,7 +65,20 @@ def main():
 
     cv_config = config["cv"]
 
-    cv = build_cv(X_dev, y_dev, extras_dev, config)
+    holdout_start = config["test_set"]["validation_start"]
+    cv = build_cv(X_dev, y_dev, extras_dev, config, labels_known_by=holdout_start)
+    dates = extras_dev[config["data"]["date_column"]].dt.normalize()
+    split_lines = ["Temporal CV fold dates (observed purchases):"]
+    for i, (train_idx, val_idx) in enumerate(cv, start=1):
+        train_dates, val_dates = dates.iloc[train_idx], dates.iloc[val_idx]
+        actual_gap = (val_dates.min() - train_dates.max()).days
+        split_lines.append(
+            f"  Fold {i}: train={len(train_idx)} [{train_dates.min().date()}, {train_dates.max().date()}] "
+            f"validation={len(val_idx)} [{val_dates.min().date()}, {val_dates.max().date()}] "
+            f"gap={actual_gap} days"
+        )
+    split_report = "\n".join(split_lines)
+    print(split_report)
     metrics = cv_config["metrics"]
     selection_metric = cv_config["selection_metric"]
     scorers = build_scorers(metrics)
@@ -94,7 +106,7 @@ def main():
     print("\nDefault hyperparameters")
     print(f"  {selection_metric}: {untuned:.3f} ± {fold_scores['validation'].std(ddof=1):.3f}   "
           f"train-validation gap: {fold_scores['gap'].mean():+.3f}   no-model floor: {floor:.3f}")
-    report = (f"Hyperparameters: {config['model'].get('params')}\n\n"
+    report = (split_report + "\n\n" + f"Hyperparameters: {config['model'].get('params')}\n\n"
               + cv_report(fold_scores, metrics, selection_metric, "Cross-validation")
               + f"\n\nNo-model floor (dummy, same folds): {selection_metric} = {floor:.3f}")
     final_scores = fold_scores
@@ -120,7 +132,7 @@ def main():
                                      "Nested cross-validation (the tuning procedure, estimated honestly)")
         inner_config = inner_cv_config(config)
 
-        inner_cv = build_cv(X_dev,y_dev,extras_dev,inner_config)
+        inner_cv = build_cv(X_dev, y_dev, extras_dev, inner_config, labels_known_by=holdout_start)
 
         # The hyperparameters that are kept: the same procedure, once, on all development rows.
         pipeline, study = tune_pipeline(pipeline, X_dev, y_dev, inner_cv, scorers[selection_metric],
