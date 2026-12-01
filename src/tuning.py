@@ -15,6 +15,18 @@ from sklearn.model_selection import cross_val_score
 from .preprocessing import build_cv
 
 
+def inner_cv_config(config):
+    """Use the outer strategy and gap with the tuning fold settings."""
+    cv = config["cv"].copy()
+    tuning = config["tuning"]
+    cv.update(n_splits=tuning["n_splits"], random_state=tuning["random_state"])
+    if cv["method"] in ("expanding_window", "sliding_window"):
+        cv["validation_days"] = tuning["validation_days"]
+    if cv["method"] == "sliding_window":
+        cv["train_size"] = tuning["train_size"]
+    return {**config, "cv": cv}
+
+
 def tune_pipeline(pipeline, X, y, cv, scorer, search_space: dict, n_trials: int,
                   random_state: int, n_jobs: int = 1):
     """
@@ -54,9 +66,7 @@ def nested_cross_validate(pipeline, X, y, extras, outer_cv,config, scorers, sele
     rows = []
     oof_proba = np.full(len(X), np.nan)
 
-    tuning_config = config["tuning"]
-
-    inner_config = {**config,"cv": {**config["cv"],"n_splits": tuning_config["n_splits"],"train_size": tuning_config["train_size"],"validation_days": tuning_config["validation_days"],"random_state": tuning_config["random_state"]}}
+    inner_config = inner_cv_config(config)
 
     for fold, (train_idx, val_idx) in enumerate(outer_cv, start=1):
         X_train = X.iloc[train_idx]

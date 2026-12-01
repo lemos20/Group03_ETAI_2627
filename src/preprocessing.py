@@ -326,19 +326,21 @@ def build_cv(X, y, extras, config):
 
         return list(cv.split(X, y))
 
-    elif method == "sliding_window":
+    elif method in ("sliding_window", "expanding_window"):
 
         date_column = config["data"]["date_column"]
 
-        train_size = cv_config["train_size"]
         gap_days = cv_config["gap_days"]
         validation_days = cv_config["validation_days"]
 
         if gap_days < config["data"]["prediction_horizon_days"]:
             raise ValueError("Insufficient temporal gap.")
 
-        if min(n_splits, train_size, validation_days) <= 0:
+        if min(n_splits, validation_days) <= 0:
             raise ValueError("Invalid CV parameters.")
+
+        if method == "sliding_window" and cv_config["train_size"] <= 0:
+            raise ValueError("Sliding-window train_size must be positive.")
 
         dates = extras.loc[X.index, date_column]
 
@@ -372,12 +374,11 @@ def build_cv(X, y, extras, config):
 
             train_idx = train_idx[order]
 
-            if len(train_idx) < train_size:
-                raise ValueError(
-                    f"Fold {fold + 1}: insufficient training rows."
-                )
-
-            train_idx = train_idx[-train_size:]
+            if method == "sliding_window":
+                train_size = cv_config["train_size"]
+                if len(train_idx) < train_size:
+                    raise ValueError(f"Fold {fold + 1}: insufficient training rows.")
+                train_idx = train_idx[-train_size:]
 
             val_idx = np.flatnonzero(
                 (

@@ -22,7 +22,7 @@ from src.data import load_data
 from src.preprocessing import clean_dataset, drop_duplicate_rows, split_features_target, split_dev_test, build_cv
 from src.model import build_pipeline
 from src.evaluate import cross_validate_pipeline, cv_report, oof_classification_report, fairness_report, build_scorers, corrected_paired_test
-from src.tuning import tune_pipeline, nested_cross_validate, tuning_report
+from src.tuning import inner_cv_config, tune_pipeline, nested_cross_validate, tuning_report
 from src.results import save_run, save_scores
 
 
@@ -118,7 +118,7 @@ def main():
               f"{final_scores['validation'].std(ddof=1):.3f}   (honest estimate of the tuned model)")
         report += "\n\n" + cv_report(final_scores, metrics, selection_metric,
                                      "Nested cross-validation (the tuning procedure, estimated honestly)")
-        inner_config = {**config,"cv": {**cv_config,"n_splits": tuning_config["n_splits"],"train_size": tuning_config["train_size"],"validation_days": tuning_config["validation_days"],"random_state": tuning_seed}}
+        inner_config = inner_cv_config(config)
 
         inner_cv = build_cv(X_dev,y_dev,extras_dev,inner_config)
 
