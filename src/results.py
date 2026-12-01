@@ -19,24 +19,31 @@ def save_run(results_dir: str, run: str, config: dict, report_text: str) -> str:
     selection = config.get("feature_selection") or {}
     selection_line = (f"VoteSelector, min_votes={selection.get('min_votes', 2)} (before tuning)"
                       if selection.get("enabled") else "off")
+    evaluation = config.get("evaluation", {}).get("method", "cv")
+    split = config["test_set"]
+    if split["method"] == "temporal":
+        split_line = (f"Temporal holdout: [{split['validation_start']}, {split['validation_end']}) "
+                      f"gap_days={cv['gap_days']}")
+    else:
+        split_line = (f"Stratified holdout: size={split['size']} "
+                      f"random_state={split['random_state']}")
+    split_line += " (evaluated)" if evaluation == "holdout" else " (not evaluated)"
+    cv_line = ("Holdout only; no cross-validation or tuning" if evaluation == "holdout" else
+               f"CV: {cv['n_splits']} {cv['method']} folds  "
+               f"gap_days={cv.get('gap_days')}  shuffle={cv.get('shuffle', True)}")
     header = (
         f"Run: {run}\n"
         f"Model: {config['model']['type']}  params={config['model'].get('params')}\n"
         f"Preprocessing: encoder={config['preprocessing']['encoder']}  "
         f"scaler={config['preprocessing']['scaler']}\n"
-        f"CV: {cv['n_splits']} stratified folds  shuffle={cv.get('shuffle', True)}  "
-        f"random_state={cv.get('random_state')}\n"
+        f"{cv_line}\n"
+        f"Cleaning: {config.get('cleaning', {})}\n"
         f"Metrics: {cv['metrics']}  selection metric: {cv['selection_metric']}\n"
         f"Feature selection: {selection_line}\n"
-        f"Tuning: {tuning_line}\n"
-        f"Locked test set: size={config['test_set']['size']}  "
-        f"random_state={config['test_set']['random_state']}  (not evaluated)\n"
+        f"Tuning: {'off (holdout mode)' if evaluation == 'holdout' else tuning_line}\n"
+        f"{split_line}\n"
         + "=" * 60 + "\n\n"
     )
-
-    with open(path, "w") as f:
-        f.write(header + report_text)
-    return path
 
     with open(path, "w") as f:
         f.write(header + report_text)

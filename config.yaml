@@ -9,6 +9,15 @@ data:
   date_column: "purchase_date"
   prediction_horizon_days: 90
 
+evaluation:
+  method: holdout  # holdout | cv
+
+cleaning:
+  enabled: true
+  add_features: true
+  numeric_features: ["custo_zero", "custo_superior_liquido"]
+  categorical_features: ["invoice_grupo"]
+
 test_set:
   method: "temporal"
   validation_start: "2024-10-01"  # Inclusive purchase date
@@ -35,6 +44,7 @@ diagnostics:
   redundant_columns: []
 
 preprocessing:
+  random_state: 42  # Reproducible target encoding across experiments
   encoder: "target"      # winner of the 4x4 empirical grid (onehot/ordinal/count/target x none/standard/minmax/robust),
   scaler: "standard"     # scored on accuracy across 15 repeated splits -- see 02_preprocessing.ipynb's grid + paired check
   imputation:
@@ -49,7 +59,7 @@ model:
     random_state: 42
 
 tuning:
-  enabled: true
+  enabled: false
   n_trials: 50
   n_splits: 3
   n_jobs: 1
@@ -110,4 +120,5 @@ testing:
 output:
   results_dir: "results"   # each run's full report is saved here as a timestamped .txt file
   scoreboard: "results/runs.csv"
+  holdout_scoreboard: "results/holdout_runs.csv"
   model_path: "models/model.joblib"

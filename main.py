@@ -19,6 +19,8 @@ import os
 import joblib
 
 from src.data import load_data
+from src.cleaning import configure_cleaning, apply_cleaning
+from predict import prepare_prediction_features
 from src.preprocessing import clean_dataset, drop_duplicate_rows, split_features_target, split_dev_test, build_cv
 from src.model import build_pipeline
 from src.evaluate import cross_validate_pipeline, cv_report, oof_classification_report, fairness_report, build_scorers, corrected_paired_test
@@ -31,9 +33,75 @@ def load_config(path: str = "config.yaml") -> dict:
         return yaml.safe_load(f)
 
 
+
+def run_holdout(config, run, X_train, y_train, X_val, y_val):
+    """Fit once on eligible development rows and score the reserved holdout."""
+    metrics = config["cv"]["metrics"]
+    selection_metric = config["cv"]["selection_metric"]
+    scorers = build_scorers(metrics)
+    model_type = config["model"]["type"]
+    cleaning_cfg = config.get("cleaning") or {}
+    cleaning_enabled = cleaning_cfg.get("enabled", False)
+    selection_config = config.get("feature_selection") or {}
+    anomaly_config = config.get("anomaly_config") or {}
+
+    if config.get("tuning", {}).get("enabled", False):
+        print("Holdout mode: tuning is not run; model.params are used as configured.")
+
+    pipeline = build_pipeline(
+        config["preprocessing"], config["model"], selection_config,
+        anomaly_config=anomaly_config,
+    )
+    floor_pipeline = build_pipeline(config["preprocessing"], {"type": "dummy"})
+    pipeline.fit(X_train, y_train)
+    floor_pipeline.fit(X_train, y_train)
+
+    train_scores = {name: scorer(pipeline, X_train, y_train) for name, scorer in scorers.items()}
+    val_scores = {name: scorer(pipeline, X_val, y_val) for name, scorer in scorers.items()}
+    floor = scorers[selection_metric](floor_pipeline, X_val, y_val)
+    table = pd.DataFrame({"train": train_scores, "holdout": val_scores})
+    report = (
+        f"Model: {model_type} | cleaning: {cleaning_enabled} | holdout only\n"
+        f"Training rows: {len(X_train)} | holdout rows: {len(X_val)}\n"
+        f"Selection metric: {selection_metric}\n\n"
+        + table.to_string(float_format=lambda value: f"{value:.4f}")
+        + f"\n\nDummy holdout {selection_metric}: {floor:.4f}"
+        + "\n\n" + oof_classification_report(
+            y_val, pipeline.predict_proba(X_val)[:, 1]
+        ).replace("Out-of-fold predictions, development set", "Holdout predictions")
+    )
+    print(report)
+
+    output = config.get("output") or {}
+    split = config["test_set"]
+    row = {
+        "run": run, "data": config["data"]["path"], "model": model_type,
+        "params": str(config["model"].get("params")), "cleaning": cleaning_enabled,
+        "cleaning_features": cleaning_enabled and cleaning_cfg.get("add_features", True),
+        "feature_selection": selection_config.get("enabled", False),
+        "encoder": config["preprocessing"]["encoder"],
+        "scaler": config["preprocessing"]["scaler"],
+        "imputation": config["preprocessing"]["imputation"]["numeric_strategy"],
+        "anomaly": anomaly_config.get("method", "none"),
+        "split_method": split["method"], "validation_start": split.get("validation_start"),
+        "validation_end": split.get("validation_end"), "gap_days": config["cv"].get("gap_days"),
+        "train_rows": len(X_train), "holdout_rows": len(X_val),
+        "metric": selection_metric, "score": val_scores[selection_metric], "floor": floor,
+        **val_scores,
+    }
+    board_path = output.get("holdout_scoreboard", "results/holdout_runs.csv")
+    save_scores(board_path, row)
+    report_path = save_run(output.get("results_dir", "results"), run, config, report)
+
+    model_path = output.get("model_path", "models/model.joblib")
+    os.makedirs(os.path.dirname(model_path) or ".", exist_ok=True)
+    joblib.dump(pipeline, model_path)
+    print(f"Holdout scoreboard: {board_path} | report: {report_path} | model: {model_path}")
+
+
 def main():
     config_file = sys.argv[1] if len(sys.argv) > 1 else "config.yaml"
-    config = load_config(config_file)
+    config = configure_cleaning(load_config(config_file))
     run = datetime.now().strftime("%Y%m%d_%H%M%S")
     model_type = config["model"]["type"]
 
@@ -50,6 +118,12 @@ def main():
         config["diagnostics"].get("id_column")
     )
 
+    df_clean, cleaning_audit = apply_cleaning(df_clean, config)
+    if cleaning_audit is not None:
+        print("Cleaning | spend_365d:", cleaning_audit["status"].value_counts().to_dict())
+        history_audit = cleaning_audit.attrs["historical_features"]
+        print("Cleaning | historical features:", history_audit["action"].value_counts().to_dict())
+
     mnar_sources = config["preprocessing"].get(
         "mnar_indicator_sources", []
     )
@@ -63,6 +137,13 @@ def main():
     X_dev, X_test, y_dev, y_test, extras_dev, extras_test = (
         split_dev_test(X, y, extras, config)
     )
+
+    evaluation_method = config.get("evaluation", {}).get("method", "cv")
+    if evaluation_method == "holdout":
+        run_holdout(config, run, X_dev, y_dev, X_test, y_test)
+        return
+    if evaluation_method != "cv":
+        raise ValueError(f"Unknown evaluation method: {evaluation_method}")
 
     cv_config = config["cv"]
 
@@ -145,11 +226,9 @@ def main():
     if ext_test_cfg.get("enabled", False):
         ext_path = ext_test_cfg["path"]
         df_ext_raw = load_data(ext_path)
-        df_ext_clean = clean_dataset(df_ext_raw, config["diagnostics"], config["data"])
-        target_col = config["data"]["target"]
+        X_ext, y_ext, extras_ext = prepare_prediction_features(df_ext_raw, config, history=df_raw)
 
-        if target_col in df_ext_clean.columns:
-            X_ext, y_ext, extras_ext = split_features_target(df_ext_clean, config["data"], mnar_sources)
+        if y_ext is not None:
             ext_proba = pipeline.predict_proba(X_ext)[:, 1]
             ext_auc = roc_auc_score(y_ext, ext_proba)
             print(f"\nExternal test ({ext_path}) | ROC AUC: {ext_auc:.3f}")
@@ -162,15 +241,6 @@ def main():
             print(ext_report)
             report += ext_report
         else:
-            drop_cols = [c for c in config["data"].get("drop_columns", []) if c in df_ext_clean.columns]
-            sens = config["data"].get("sensitive_attr")
-            if sens and sens in df_ext_clean.columns:
-                drop_cols.append(sens)
-            X_ext = df_ext_clean.drop(columns=drop_cols)
-            for src in mnar_sources:
-                if src in X_ext.columns and f"{src}_missing" in X_dev.columns:
-                    X_ext[f"{src}_missing"] = X_ext[src].isna().astype(int)
-            X_ext = X_ext.reindex(columns=X_dev.columns, fill_value=0)
             ext_proba = pipeline.predict_proba(X_ext)[:, 1]
             out_path = ext_test_cfg.get("predictions_output", f"results/test_predictions_{run}.csv")
             os.makedirs(os.path.dirname(out_path) or ".", exist_ok=True)
