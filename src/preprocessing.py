@@ -236,7 +236,18 @@ def build_preprocessor(preprocessing_config: dict) -> ColumnTransformer:
 
 def split_dev_test(X, y, extras, config):
     """Reserve a temporal holdout; only mature training labels are eligible."""
-    test_config = config["test_set"]
+    test_config = config.get("test_set") or {}
+    if not test_config.get("enabled", True):
+        date_column = config["data"]["date_column"]
+        cutoff = pd.Timestamp(config["data"]["final_training_cutoff"]).normalize()
+        horizon = pd.Timedelta(days=config["data"]["prediction_horizon_days"])
+        dates = pd.to_datetime(extras.loc[X.index, date_column], errors="coerce").dt.normalize()
+        eligible = dates[dates.notna() & (dates + horizon < cutoff)].sort_values(kind="stable").index
+        if len(eligible) == 0:
+            raise ValueError("No mature training labels before final_training_cutoff.")
+        return (X.loc[eligible], X.iloc[:0], y.loc[eligible], y.iloc[:0],
+                extras.loc[eligible], extras.iloc[:0])
+
     if test_config.get("method", "temporal") != "temporal":
         raise ValueError("Only temporal holdout is supported.")
 

@@ -19,11 +19,15 @@ def save_run(results_dir: str, run: str, config: dict, report_text: str) -> str:
     selection = config.get("feature_selection") or {}
     selection_line = (f"VoteSelector, min_votes={selection.get('min_votes', 2)} (before tuning)"
                       if selection.get("enabled") else "off")
-    test_set = config["test_set"]
-    test_line = (
-        f"Locked temporal test set: [{test_set['validation_start']}, "
-        f"{test_set['validation_end']})  gap_days={cv['gap_days']}  (not evaluated)"
-    )
+    test_set = config.get("test_set") or {}
+    if test_set.get("enabled", True):
+        test_line = (
+            f"Locked temporal test set: [{test_set['validation_start']}, "
+            f"{test_set['validation_end']})  gap_days={cv['gap_days']}  (not evaluated)"
+        )
+    else:
+        test_line = (f"Internal holdout: disabled; final training cutoff: "
+                     f"{config['data']['final_training_cutoff']}")
     cv_line = (f"CV: {cv['n_splits']} {cv['method']} folds"
                f"  gap_days={cv['gap_days']}  validation_days={cv['validation_days']}")
     if cv["method"] == "sliding_window":
