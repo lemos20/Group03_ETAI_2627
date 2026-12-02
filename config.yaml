@@ -188,7 +188,7 @@ feature_selection:
   min_votes: 2
   random_state: 42
   search_space:
-    select_min_votes: {type: int, low: 1, high: 3}
+    select__min_votes: {type: int, low: 1, high: 3}
 
 anomaly_config:
     "method": "none"    # none | isolation_forest | lof

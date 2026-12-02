@@ -115,7 +115,7 @@ def main():
           f"min_votes={selection_config.get('min_votes', 2)}   "
           f"random_state={selection_config.get('random_state')}"
           f"Anomaly detection: {anomaly_method}")
-    print("Features kept:", ", ".join(X_dev.columns))
+    print("Input columns:", ", ".join(X_dev.columns))
 
     cache_dir = tempfile.mkdtemp(prefix="pipeline_cache_")
     pipeline = build_pipeline(config["preprocessing"], config["model"], selection_config, memory=cache_dir, anomaly_config=config.get("anomaly_config"))
@@ -140,7 +140,9 @@ def main():
         if model_type not in search_spaces:
             raise ValueError(f"tuning is enabled but config has no tuning.search_spaces for "
                              f"'{model_type}'. Add one, or set tuning.enabled: false.")
-        search_space = search_spaces[model_type]
+        search_space = dict(search_spaces[model_type])
+        if selection_enabled:
+            search_space.update(selection_config.get("search_space") or {})
         n_trials = tuning_config["n_trials"]
         tuning_seed = tuning_config["random_state"]
         optuna.logging.set_verbosity(optuna.logging.WARNING)
@@ -172,6 +174,19 @@ def main():
     report += "\n" + fairness_report(y_dev, oof_proba, extras_dev, sensitive_attr=config["data"]["sensitive_attr"])
 
     pipeline.fit(X_dev, y_dev)
+    feature_names = pipeline[:-1].get_feature_names_out()
+    selector = pipeline.named_steps.get("select")
+    final_votes = selector.min_votes if selector is not None else None
+    feature_report = f"Features kept ({len(feature_names)}): " + ", ".join(feature_names)
+    if selector is not None:
+        feature_report += f"\nFinal min_votes: {final_votes}; fallback used: {selector.fallback_used_}"
+        names_before = pipeline[:-2].get_feature_names_out()
+        feature_report += "\nFeature votes (final refit):\n" + "\n".join(
+            f"  {name}: {votes}/3 {'kept' if kept else 'dropped'}"
+            for name, votes, kept in zip(names_before, selector.votes_, selector.get_support())
+        )
+    print(feature_report)
+    report += "\n\n" + feature_report
     refit = f"Final model: {model_type} refit on all {len(X_dev)} development rows."
     report += "\n" + refit + "\n"
 
@@ -220,7 +235,8 @@ def main():
                          [(dates.iloc[t].min().isoformat(), dates.iloc[t].max().isoformat(), len(t),
                            dates.iloc[v].min().isoformat(), dates.iloc[v].max().isoformat(), len(v))
                           for t, v in cv]))
-    row = {"cv_signature": cv_signature, "run": run, "data": config["data"]["path"], "model": model_type, "tuned": tuning_enabled,
+    row = {"feature_selection": selection_enabled, "min_votes": final_votes,
+           "n_features": len(feature_names), "cv_signature": cv_signature, "run": run, "data": config["data"]["path"], "model": model_type, "tuned": tuning_enabled,
            "encoder": config["preprocessing"]["encoder"], "scaler": config["preprocessing"]["scaler"],
            "params": str(config["model"].get("params")), "tuned_params": str(study.best_params) if tuning_enabled else "",
            "metric": selection_metric, "mean": final_scores["validation"].mean(),
@@ -230,7 +246,7 @@ def main():
     same = runs[(runs["data"] == row["data"]) & (runs["metric"] == selection_metric)
                 & (runs["cv_signature"] == cv_signature)]
     board = (same.sort_values("mean", ascending=False)
-             [["run", "model", "tuned", "encoder", "scaler", "mean", "std", "untuned", "floor", "imputation","anomaly"]]
+             [["run", "model", "tuned", "feature_selection", "min_votes", "n_features", "encoder", "scaler", "mean", "std", "untuned", "floor", "imputation","anomaly"]]
              .rename(columns={"mean": selection_metric})
              .to_string(index=False, float_format=lambda v: f"{v:.3f}"))
     print(f"\nScoreboard (runs on the same data, metric and CV windows; best first)\n{board}")

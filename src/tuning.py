@@ -114,6 +114,9 @@ def tuning_report(study, nested_scores: pd.DataFrame, selection_metric: str, top
         f"  honest score on the outer folds (validation)     mean = {outer:.3f}",
         f"  optimism = {inner - outer:+.3f}   -> report the honest one",
     ]
+    if "select__min_votes" in nested_scores.columns:
+        lines += ["", "Selected min_votes per outer fold:",
+                  nested_scores[["fold", "select__min_votes"]].to_string(index=False)]
     text = "\n".join(lines)
     print(text)
     return text
