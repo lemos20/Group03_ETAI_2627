@@ -6,11 +6,13 @@ import yaml
 from src.preprocessing import clean_dataset, split_features_target
 
 def predict(df: pd.DataFrame, pipeline, config: dict) -> pd.DataFrame:
-    """Return id and prediction using the decision rule saved in the fitted model."""
+    """Return the configured ID and target columns using the fitted model's decision rule."""
     clean = clean_dataset(df, config["diagnostics"], config["data"])
     X, _, _ = split_features_target(clean, config["data"], config["preprocessing"].get("mnar_indicator_sources", []))
-    return pd.DataFrame({"id": df[config["diagnostics"]["id_column"]],
-                         "pred": pipeline.predict(X)})
+    return pd.DataFrame({
+        config["diagnostics"]["id_column"]: df[config["diagnostics"]["id_column"]],
+        config["data"]["target"]: pipeline.predict(X),
+    })
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Predict a CSV with the model saved by main.py.")
