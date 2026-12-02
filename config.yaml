@@ -2,26 +2,24 @@
 # Nothing here is hardcoded in the source files below -- everything tunable lives in this one place.
 
 data:
-  path: "data/raw/train.csv"
+  path: "data/cleaned/train_cleaned.csv"
   target: "repeat_purchase_90d"
   sensitive_attr: []          # excluded from model features, used only to audit fairness
-  drop_columns: ["ID", "customer_id", "purchase_date", "random_noise"]
+  drop_columns: ["ID", "customer_id", "purchase_date", "random_noise", "spend_next_90d"]
   date_column: "purchase_date"
   prediction_horizon_days: 90
 
 test_set:
   method: "temporal"
-  size: 0.2
-  random_state: 42
+  validation_start: "2024-10-01"  # Inclusive purchase date
+  validation_end: "2025-01-01"    # Exclusive purchase date
 
 cv:
-  method: "sliding_window"
-  n_splits: 5
-  train_size: 2500
+  method: "sliding_window"  # sliding_window | expanding_window
+  n_splits: 6
+  train_size: 2500  # Purchase rows per outer fold (sliding_window only)
   gap_days: 90
   validation_days: 90
-  shuffle: false
-  random_state: 42
   n_jobs: -1
   metrics: ["roc_auc", "f1", "precision", "recall","accuracy", "balanced_accuracy", "average_precision"]
   selection_metric: "f1"
@@ -43,17 +41,110 @@ preprocessing:
   numeric_features: ["Total a Pagar", "Total Bruto", "Total Liquido", "Total Imp_", "Total Portes","Total Desc_ Global","Total Desc_ Linha","Custo","N_ Detalhes","invoice_count_current_purchase","days_since_previous_purchase","customer_tenure_days","prior_purchase_count","prior_total_spend","prior_mean_purchase_value","prior_std_purchase_value","prior_min_purchase_value","prior_max_purchase_value","prior_mean_gap_days","prior_std_gap_days","purchase_count_30d","spend_30d","purchase_count_90d","spend_90d","purchase_count_180d","spend_180d","purchase_count_365d","spend_365d"]
   categorical_features: ["payment_type", "salesperson", "commercial_zone", "transport_method", "warehouse", "document_series"]
 
+# Select the model here. Edit only its own params in models below.
 model:
-  type: "xgboost"   # "logistic_regression" or "decision_tree" or "random_forest" or "dummy" or "oblique_random_forest" or "adaboost" or "gradient_boosting" or "hist_gradient_boosting" or "naive_bayes" or "xgboost"
-  params: 
-    random_state: 42
+  type: "xgboost"
+
+# Fixed starting parameters (not tuned results). Shared preprocessing and
+# temporal folds are unchanged. Optuna overrides sampled params when enabled.
+models:
+  dummy:
+    params:
+      strategy: prior
+      random_state: 42
+
+  logistic_regression:
+    params:
+      C: 1.0
+      solver: lbfgs
+      max_iter: 3000
+      random_state: 42
+
+  decision_tree:
+    params:
+      criterion: gini
+      max_depth: 6
+      min_samples_split: 2
+      min_samples_leaf: 20
+      random_state: 42
+
+  random_forest:
+    params:
+      n_estimators: 200
+      max_depth: null
+      max_features: sqrt
+      min_samples_split: 2
+      min_samples_leaf: 5
+      random_state: 42
+      n_jobs: -1
+
+  oblique_random_forest:
+    # Group-specific model, not present in the reference pipeline.
+    params:
+      n_estimators: 100
+      n_components: 10
+      density: auto
+      max_depth: null
+      max_features: sqrt
+      min_samples_leaf: 1
+      random_state: 42
+      n_jobs: -1
+
+  adaboost:
+    params:
+      max_depth: 1
+      n_estimators: 100
+      learning_rate: 0.5
+      random_state: 42
+
+  gradient_boosting:
+    params:
+      n_estimators: 100
+      learning_rate: 0.1
+      max_depth: 3
+      min_samples_leaf: 1
+      subsample: 1.0
+      random_state: 42
+
+  hist_gradient_boosting:
+    params:
+      max_iter: 100
+      learning_rate: 0.1
+      max_depth: null
+      max_leaf_nodes: 31
+      min_samples_leaf: 20
+      l2_regularization: 0.0
+      random_state: 42
+
+  naive_bayes:
+    # GaussianNB does not accept random_state.
+    params:
+      var_smoothing: 1.0e-9
+
+  xgboost:
+    # Regularized starting point from the reference pipeline.
+    params:
+      objective: binary:logistic
+      eval_metric: logloss
+      tree_method: hist
+      n_estimators: 250
+      learning_rate: 0.05
+      max_depth: 3
+      min_child_weight: 5
+      subsample: 0.8
+      colsample_bytree: 0.8
+      reg_lambda: 5.0
+      reg_alpha: 0.0
+      gamma: 0.0
+      random_state: 42
+      n_jobs: -1
 
 tuning:
-  enabled: true
+  enabled: false
   n_trials: 50
   n_splits: 3
   n_jobs: 1
-  train_size: 700
+  train_size: 700  # Purchase rows per inner fold (sliding_window only)
   validation_days: 90
   random_state: 42
   search_spaces:
@@ -81,7 +172,7 @@ tuning:
       model__learning_rate: {type: float, low: 0.01, high: 1.0, log: true}
     hist_gradient_boosting:
       model__max_depth: {type: int, low: 1, high: 8}
-      model__n_estimators: {type: int, low: 25, high: 400, log: true}
+      model__max_iter: {type: int, low: 25, high: 400, log: true}
       model__learning_rate: {type: float, low: 0.01, high: 1.0, log: true}
     naive_bayes:
       model__var_smoothing: {type: float, low: 1e-12, high: 1e-6, log: true}
@@ -91,7 +182,7 @@ tuning:
       model__learning_rate: {type: float, low: 0.01, high: 1.0, log: true}
 
 feature_selection:
-  enabled: true
+  enabled: false
   min_votes: 2
   random_state: 42
   search_space:

@@ -19,24 +19,28 @@ def save_run(results_dir: str, run: str, config: dict, report_text: str) -> str:
     selection = config.get("feature_selection") or {}
     selection_line = (f"VoteSelector, min_votes={selection.get('min_votes', 2)} (before tuning)"
                       if selection.get("enabled") else "off")
+    test_set = config["test_set"]
+    test_line = (
+        f"Locked temporal test set: [{test_set['validation_start']}, "
+        f"{test_set['validation_end']})  gap_days={cv['gap_days']}  (not evaluated)"
+    )
+    cv_line = (f"CV: {cv['n_splits']} {cv['method']} folds"
+               f"  gap_days={cv['gap_days']}  validation_days={cv['validation_days']}")
+    if cv["method"] == "sliding_window":
+        cv_line += f"  train_size={cv['train_size']}"
+
     header = (
         f"Run: {run}\n"
         f"Model: {config['model']['type']}  params={config['model'].get('params')}\n"
         f"Preprocessing: encoder={config['preprocessing']['encoder']}  "
         f"scaler={config['preprocessing']['scaler']}\n"
-        f"CV: {cv['n_splits']} stratified folds  shuffle={cv.get('shuffle', True)}  "
-        f"random_state={cv.get('random_state')}\n"
+        f"{cv_line}\n"
         f"Metrics: {cv['metrics']}  selection metric: {cv['selection_metric']}\n"
         f"Feature selection: {selection_line}\n"
         f"Tuning: {tuning_line}\n"
-        f"Locked test set: size={config['test_set']['size']}  "
-        f"random_state={config['test_set']['random_state']}  (not evaluated)\n"
+        f"{test_line}\n"
         + "=" * 60 + "\n\n"
     )
-
-    with open(path, "w") as f:
-        f.write(header + report_text)
-    return path
 
     with open(path, "w") as f:
         f.write(header + report_text)

@@ -15,6 +15,16 @@ from sklearn.model_selection import cross_val_score
 from .preprocessing import build_cv
 
 
+def inner_cv_config(config):
+    """Use the outer strategy and gap with the tuning fold settings."""
+    cv = config["cv"].copy()
+    tuning = config["tuning"]
+    cv.update(n_splits=tuning["n_splits"], validation_days=tuning["validation_days"])
+    if cv["method"] == "sliding_window":
+        cv["train_size"] = tuning["train_size"]
+    return {**config, "cv": cv}
+
+
 def tune_pipeline(pipeline, X, y, cv, scorer, search_space: dict, n_trials: int,
                   random_state: int, n_jobs: int = 1):
     """
@@ -54,9 +64,7 @@ def nested_cross_validate(pipeline, X, y, extras, outer_cv,config, scorers, sele
     rows = []
     oof_proba = np.full(len(X), np.nan)
 
-    tuning_config = config["tuning"]
-
-    inner_config = {**config,"cv": {**config["cv"],"n_splits": tuning_config["n_splits"],"train_size": tuning_config["train_size"],"validation_days": tuning_config["validation_days"],"random_state": tuning_config["random_state"]}}
+    inner_config = inner_cv_config(config)
 
     for fold, (train_idx, val_idx) in enumerate(outer_cv, start=1):
         X_train = X.iloc[train_idx]
@@ -69,7 +77,10 @@ def nested_cross_validate(pipeline, X, y, extras, outer_cv,config, scorers, sele
             if extras is not None else None
         )
 
-        inner_cv = build_cv(X_train, y_train, extras_train, inner_config)
+        date_column = config["data"]["date_column"]
+        outer_validation_start = extras.iloc[val_idx][date_column].min()
+        inner_cv = build_cv(X_train, y_train, extras_train, inner_config,
+                            labels_known_by=outer_validation_start)
         best_pipeline, study = tune_pipeline(pipeline, X_train, y_train, inner_cv, scorers[selection_metric], search_space, n_trials, random_state, n_jobs)
         best_pipeline.fit(X_train, y_train)
         train_score = scorers[selection_metric](best_pipeline, X_train, y_train)

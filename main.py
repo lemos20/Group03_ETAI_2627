@@ -9,7 +9,6 @@ load config -> load and clean data -> drop duplicate rows (training only) -> fea
 import optuna
 from sklearn.metrics import roc_auc_score
 import yaml
-from sklearn.model_selection import StratifiedKFold
 from datetime import datetime
 import tempfile
 import shutil
@@ -22,13 +21,29 @@ from src.data import load_data
 from src.preprocessing import clean_dataset, drop_duplicate_rows, split_features_target, split_dev_test, build_cv
 from src.model import build_pipeline
 from src.evaluate import cross_validate_pipeline, cv_report, oof_classification_report, fairness_report, build_scorers, corrected_paired_test
-from src.tuning import tune_pipeline, nested_cross_validate, tuning_report
+from src.tuning import inner_cv_config, tune_pipeline, nested_cross_validate, tuning_report
 from src.results import save_run, save_scores
 
 
 def load_config(path: str = "config.yaml") -> dict:
     with open(path, "r") as f:
-        return yaml.safe_load(f)
+        config = yaml.safe_load(f)
+
+    # Resolve only the selected model so the factory, reports and scoreboard
+    # continue to receive the same {"type": ..., "params": ...} structure.
+    # Older standalone configs with model.params still work.
+    if "models" in config:
+        selected = config["model"]["type"]
+        available = config["models"]
+        if selected not in available:
+            raise ValueError(f"No parameters configured for model {selected!r}. "
+                             f"Available models: {list(available)}")
+        config["model"] = {
+            "type": selected,
+            "params": dict(available[selected].get("params") or {}),
+        }
+
+    return config
 
 
 def main():
@@ -66,7 +81,20 @@ def main():
 
     cv_config = config["cv"]
 
-    cv = build_cv(X_dev, y_dev, extras_dev, config)
+    holdout_start = config["test_set"]["validation_start"]
+    cv = build_cv(X_dev, y_dev, extras_dev, config, labels_known_by=holdout_start)
+    dates = extras_dev[config["data"]["date_column"]].dt.normalize()
+    split_lines = ["Temporal CV fold dates (observed purchases):"]
+    for i, (train_idx, val_idx) in enumerate(cv, start=1):
+        train_dates, val_dates = dates.iloc[train_idx], dates.iloc[val_idx]
+        actual_gap = (val_dates.min() - train_dates.max()).days
+        split_lines.append(
+            f"  Fold {i}: train={len(train_idx)} [{train_dates.min().date()}, {train_dates.max().date()}] "
+            f"validation={len(val_idx)} [{val_dates.min().date()}, {val_dates.max().date()}] "
+            f"gap={actual_gap} days"
+        )
+    split_report = "\n".join(split_lines)
+    print(split_report)
     metrics = cv_config["metrics"]
     selection_metric = cv_config["selection_metric"]
     scorers = build_scorers(metrics)
@@ -94,7 +122,7 @@ def main():
     print("\nDefault hyperparameters")
     print(f"  {selection_metric}: {untuned:.3f} ± {fold_scores['validation'].std(ddof=1):.3f}   "
           f"train-validation gap: {fold_scores['gap'].mean():+.3f}   no-model floor: {floor:.3f}")
-    report = (f"Hyperparameters: {config['model'].get('params')}\n\n"
+    report = (split_report + "\n\n" + f"Hyperparameters: {config['model'].get('params')}\n\n"
               + cv_report(fold_scores, metrics, selection_metric, "Cross-validation")
               + f"\n\nNo-model floor (dummy, same folds): {selection_metric} = {floor:.3f}")
     final_scores = fold_scores
@@ -118,9 +146,9 @@ def main():
               f"{final_scores['validation'].std(ddof=1):.3f}   (honest estimate of the tuned model)")
         report += "\n\n" + cv_report(final_scores, metrics, selection_metric,
                                      "Nested cross-validation (the tuning procedure, estimated honestly)")
-        inner_config = {**config,"cv": {**cv_config,"n_splits": tuning_config["n_splits"],"train_size": tuning_config["train_size"],"validation_days": tuning_config["validation_days"],"random_state": tuning_seed}}
+        inner_config = inner_cv_config(config)
 
-        inner_cv = build_cv(X_dev,y_dev,extras_dev,inner_config)
+        inner_cv = build_cv(X_dev, y_dev, extras_dev, inner_config, labels_known_by=holdout_start)
 
         # The hyperparameters that are kept: the same procedure, once, on all development rows.
         pipeline, study = tune_pipeline(pipeline, X_dev, y_dev, inner_cv, scorers[selection_metric],
