@@ -36,6 +36,7 @@ def save_run(results_dir: str, run: str, config: dict, report_text: str) -> str:
     header = (
         f"Run: {run}\n"
         f"Model: {config['model']['type']}  params={config['model'].get('params')}\n"
+        f"Initial decision threshold: {config['model'].get('decision_threshold', 'native/default')}\n"
         f"Preprocessing: encoder={config['preprocessing']['encoder']}  "
         f"scaler={config['preprocessing']['scaler']}\n"
         f"{cv_line}\n"

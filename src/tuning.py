@@ -60,9 +60,10 @@ def tune_pipeline(pipeline, X, y, cv, scorer, search_space: dict, n_trials: int,
     return best_pipeline, study
 
 
-def nested_cross_validate(pipeline, X, y, extras, outer_cv,config, scorers, selection_metric,search_space, n_trials, random_state,n_jobs=1):
+def nested_cross_validate(pipeline, X, y, extras, outer_cv,config, scorers, selection_metric,search_space, n_trials, random_state,n_jobs=1, *, return_predictions=False):
     rows = []
     oof_proba = np.full(len(X), np.nan)
+    oof_pred = np.full(len(X), np.nan)
 
     inner_config = inner_cv_config(config)
 
@@ -86,8 +87,12 @@ def nested_cross_validate(pipeline, X, y, extras, outer_cv,config, scorers, sele
         train_score = scorers[selection_metric](best_pipeline, X_train, y_train)
         val_scores = {name: scorer(best_pipeline, X_val, y_val) for name, scorer in scorers.items()}
         oof_proba[val_idx] = best_pipeline.predict_proba(X_val)[:, 1]
+        if return_predictions:
+            oof_pred[val_idx] = best_pipeline.predict(X_val)
         rows.append({"fold": fold,"train": train_score,"validation": val_scores[selection_metric],"gap": train_score - val_scores[selection_metric],**val_scores,"inner_best": study.best_value,**study.best_params})
 
+    if return_predictions:
+        return pd.DataFrame(rows), oof_proba, oof_pred
     return pd.DataFrame(rows), oof_proba
 
 
@@ -117,6 +122,9 @@ def tuning_report(study, nested_scores: pd.DataFrame, selection_metric: str, top
     if "select__min_votes" in nested_scores.columns:
         lines += ["", "Selected min_votes per outer fold:",
                   nested_scores[["fold", "select__min_votes"]].to_string(index=False)]
+    if "decision_threshold" in nested_scores.columns:
+        lines += ["", "Selected decision_threshold per outer fold:",
+                  nested_scores[["fold", "decision_threshold"]].to_string(index=False)]
     text = "\n".join(lines)
     print(text)
     return text

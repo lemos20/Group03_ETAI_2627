@@ -1,20 +1,16 @@
-from turtle import pd
-
 import joblib
 import argparse
 import pandas as pd
 import yaml
 
-from src.preprocessing import clean_dataset, split_features_target, split_features_target
+from src.preprocessing import clean_dataset, split_features_target
 
 def predict(df: pd.DataFrame, pipeline, config: dict) -> pd.DataFrame:
-    """Returns the id, the probability of the positive class and the prediction (at 0.5) for every row."""
-    clean = clean_dataset(df, config["diagnostics"])
-    X, _, _ = split_features_target(clean, config["data"], config["preprocessing"]["mnar_indicator_sources"])
-    probability = pipeline.predict_proba(X)[:, 1]
+    """Return id and prediction using the decision rule saved in the fitted model."""
+    clean = clean_dataset(df, config["diagnostics"], config["data"])
+    X, _, _ = split_features_target(clean, config["data"], config["preprocessing"].get("mnar_indicator_sources", []))
     return pd.DataFrame({"id": df[config["diagnostics"]["id_column"]],
-                         "probability": probability,
-                         "prediction": (probability >= 0.5).astype(int)})
+                         "pred": pipeline.predict(X)})
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Predict a CSV with the model saved by main.py.")

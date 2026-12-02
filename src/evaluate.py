@@ -19,7 +19,7 @@ def build_scorers(metrics: list) -> dict:
             scorers[name] = get_scorer(name)
     return scorers
 
-def cross_validate_pipeline(pipeline, X, y, cv, scorers: dict, selection_metric: str, n_jobs: int = 1):
+def cross_validate_pipeline(pipeline, X, y, cv, scorers: dict, selection_metric: str, n_jobs: int = 1, *, return_predictions=False):
     """
     Fits a fresh copy of `pipeline` (preprocessing included) on each fold's training part and
     scores it on that fold's validation part.
@@ -40,8 +40,14 @@ def cross_validate_pipeline(pipeline, X, y, cv, scorers: dict, selection_metric:
         fold_scores[name] = scores[f"test_{name}"]
     
     oof_proba = np.full(len(X), np.nan)
+    oof_pred = np.full(len(X), np.nan)
     for model, val_idx in zip(scores["estimator"], scores["indices"]["test"]):
-        oof_proba[val_idx] = model.predict_proba(X.iloc[val_idx])[:, 1]
+        X_val = X.iloc[val_idx]
+        oof_proba[val_idx] = model.predict_proba(X_val)[:, 1]
+        if return_predictions:
+            oof_pred[val_idx] = model.predict(X_val)
+    if return_predictions:
+        return fold_scores, oof_proba, oof_pred
     return fold_scores, oof_proba
 
 def cv_report(fold_scores: pd.DataFrame, metrics: list, selection_metric: str, title: str) -> str:
@@ -75,21 +81,23 @@ def corrected_paired_test(scores_a, scores_b, test_train_ratio: float) -> dict:
     p_value = float(2 * stats.t.sf(abs(t), df=k - 1))
     return {"mean_diff": float(diff.mean()), "wins": f"{int((diff > 0).sum())}/{k}", "t": t, "p_value": p_value}
 
-def oof_classification_report(y_true, oof_proba, threshold: float = 0.5) -> str:
+def oof_classification_report(y_true, oof_proba, threshold: float = 0.5, *, predictions=None) -> str:
     """Confusion matrix and classification report of the out-of-fold predictions, as text."""
     valid = np.isfinite(oof_proba)
 
     y_true = np.asarray(y_true)[valid]
     oof_proba = oof_proba[valid]
-    y_pred = (oof_proba >= threshold).astype(int)
-    cm = pd.DataFrame(confusion_matrix(y_true, y_pred), index=["true 0", "true 1"],
+    y_pred = ((oof_proba >= threshold).astype(int) if predictions is None
+              else np.asarray(predictions)[valid].astype(int))
+    cm = pd.DataFrame(confusion_matrix(y_true, y_pred, labels=[0, 1]), index=["true 0", "true 1"],
                       columns=["predicted 0", "predicted 1"])
-    return (f"Out-of-fold predictions, development set (threshold {threshold}):\n\n"
+    decision_rule = f"threshold {threshold}" if predictions is None else "fitted model decisions"
+    return (f"Classification report ({decision_rule}):\n\n"
             f"{cm.to_string()}\n\n{classification_report(y_true, y_pred, zero_division=0)}")
 
 
 def fairness_report(y_true, oof_proba, extras: pd.DataFrame, sensitive_attr: str = "race",
-                    threshold: float = 0.5) -> str:
+                    threshold: float = 0.5, *, predictions=None) -> str:
     """
     False positive rate (share of people who did not reoffend but were predicted to) per
     group of `sensitive_attr`, for the model's out-of-fold predictions and for COMPAS's own
@@ -100,14 +108,15 @@ def fairness_report(y_true, oof_proba, extras: pd.DataFrame, sensitive_attr: str
 
     y_true = np.asarray(y_true)[valid]
     oof_proba = oof_proba[valid]
-    extras = extras.iloc[np.flatnonzero(valid)].copy()
     if extras is None or not sensitive_attr or sensitive_attr not in extras.columns:
         return "Fairness report skipped (no sensitive_attr configured)."
+    extras = extras.iloc[np.flatnonzero(valid)].copy()
     
     df = extras.copy()
     df[sensitive_attr] = df[sensitive_attr].astype(object).replace(["?", ""], pd.NA).fillna("unknown")
     df["y_true"] = pd.Series(y_true).values
-    df["y_pred_model"] = (oof_proba >= threshold).astype(int)
+    df["y_pred_model"] = ((oof_proba >= threshold).astype(int) if predictions is None
+                          else np.asarray(predictions)[valid].astype(int))
     predictors = [("Our model", "y_pred_model")]
     if "score_text" in df.columns:
         df["y_pred_compas"] = (df["score_text"] != "Low").astype(int)

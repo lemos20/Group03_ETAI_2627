@@ -125,6 +125,7 @@ models:
 
   xgboost:
     # Regularized starting point from the reference pipeline.
+    decision_threshold: 0.5  # Fixed when tuning is off; starting value otherwise
     params:
       objective: binary:logistic
       eval_metric: logloss
@@ -179,9 +180,40 @@ tuning:
     naive_bayes:
       model__var_smoothing: {type: float, low: 1e-12, high: 1e-6, log: true}
     xgboost:
-      model__max_depth: {type: int, low: 1, high: 8}
-      model__n_estimators: {type: int, low: 25, high: 400, log: true}
-      model__learning_rate: {type: float, low: 0.01, high: 1.0, log: true}
+      model__n_estimators:
+        type: int
+        low: 150
+        high: 500
+      model__learning_rate:
+        type: float
+        low: 0.025
+        high: 0.15
+        log: true
+      model__max_depth:
+        type: int
+        low: 2
+        high: 5
+      model__min_child_weight:
+        type: int
+        low: 3
+        high: 18
+      model__subsample:
+        type: float
+        low: 0.75
+        high: 1.0
+      model__colsample_bytree:
+        type: float
+        low: 0.75
+        high: 1.0
+      model__reg_lambda:
+        type: float
+        low: 0.5
+        high: 20.0
+        log: true
+      decision_threshold:
+        type: float
+        low: 0.2
+        high: 0.8
 
 feature_selection:
   enabled: false
