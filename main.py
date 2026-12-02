@@ -81,10 +81,14 @@ def main():
 
     cv_config = config["cv"]
 
-    holdout_start = config["test_set"]["validation_start"]
+    holdout_enabled = (config.get("test_set") or {}).get("enabled", True)
+    holdout_start = (config["test_set"]["validation_start"] if holdout_enabled
+                     else config["data"]["final_training_cutoff"])
     cv = build_cv(X_dev, y_dev, extras_dev, config, labels_known_by=holdout_start)
     dates = extras_dev[config["data"]["date_column"]].dt.normalize()
-    split_lines = ["Temporal CV fold dates (observed purchases):"]
+    split_lines = [f"Internal holdout: {'enabled' if holdout_enabled else 'disabled'}; "
+                   f"modelling cutoff: {holdout_start}; development rows: {len(X_dev)}",
+                   "Temporal CV fold dates (observed purchases):"]
     for i, (train_idx, val_idx) in enumerate(cv, start=1):
         train_dates, val_dates = dates.iloc[train_idx], dates.iloc[val_idx]
         actual_gap = (val_dates.min() - train_dates.max()).days
@@ -104,12 +108,14 @@ def main():
     anomaly_config = config.get("anomaly_config") or {}
     anomaly_method = anomaly_config.get("method", "none")
     print(f"Model: {model_type}   |   selection metric: {selection_metric}   |   "f"{cv_config['n_splits']}-fold CV")
-    print(f"Data:  {len(X_dev)} development rows   |   {len(X_test)} test rows locked away (not used)")
+    print(f"Data: {len(X_dev)} development rows | "
+          + (f"{len(X_test)} holdout rows locked away (not used)" if holdout_enabled
+             else "no internal holdout"))
     print(f"Feature selection: {'enabled' if selection_enabled else 'disabled'}   "
           f"min_votes={selection_config.get('min_votes', 2)}   "
           f"random_state={selection_config.get('random_state')}"
           f"Anomaly detection: {anomaly_method}")
-    print("Features kept:", ", ".join(X_dev.columns))
+    print("Input columns:", ", ".join(X_dev.columns))
 
     cache_dir = tempfile.mkdtemp(prefix="pipeline_cache_")
     pipeline = build_pipeline(config["preprocessing"], config["model"], selection_config, memory=cache_dir, anomaly_config=config.get("anomaly_config"))
@@ -134,7 +140,9 @@ def main():
         if model_type not in search_spaces:
             raise ValueError(f"tuning is enabled but config has no tuning.search_spaces for "
                              f"'{model_type}'. Add one, or set tuning.enabled: false.")
-        search_space = search_spaces[model_type]
+        search_space = dict(search_spaces[model_type])
+        if selection_enabled:
+            search_space.update(selection_config.get("search_space") or {})
         n_trials = tuning_config["n_trials"]
         tuning_seed = tuning_config["random_state"]
         optuna.logging.set_verbosity(optuna.logging.WARNING)
@@ -166,6 +174,19 @@ def main():
     report += "\n" + fairness_report(y_dev, oof_proba, extras_dev, sensitive_attr=config["data"]["sensitive_attr"])
 
     pipeline.fit(X_dev, y_dev)
+    feature_names = pipeline[:-1].get_feature_names_out()
+    selector = pipeline.named_steps.get("select")
+    final_votes = selector.min_votes if selector is not None else None
+    feature_report = f"Features kept ({len(feature_names)}): " + ", ".join(feature_names)
+    if selector is not None:
+        feature_report += f"\nFinal min_votes: {final_votes}; fallback used: {selector.fallback_used_}"
+        names_before = pipeline[:-2].get_feature_names_out()
+        feature_report += "\nFeature votes (final refit):\n" + "\n".join(
+            f"  {name}: {votes}/3 {'kept' if kept else 'dropped'}"
+            for name, votes, kept in zip(names_before, selector.votes_, selector.get_support())
+        )
+    print(feature_report)
+    report += "\n\n" + feature_report
     refit = f"Final model: {model_type} refit on all {len(X_dev)} development rows."
     report += "\n" + refit + "\n"
 
@@ -210,29 +231,35 @@ def main():
             print(msg)
             report += msg
 
-    row = {"run": run, "data": config["data"]["path"], "model": model_type, "tuned": tuning_enabled,
+    cv_signature = repr((holdout_enabled, holdout_start, cv_config["method"],
+                         [(dates.iloc[t].min().isoformat(), dates.iloc[t].max().isoformat(), len(t),
+                           dates.iloc[v].min().isoformat(), dates.iloc[v].max().isoformat(), len(v))
+                          for t, v in cv]))
+    row = {"feature_selection": selection_enabled, "min_votes": final_votes,
+           "n_features": len(feature_names), "cv_signature": cv_signature, "run": run, "data": config["data"]["path"], "model": model_type, "tuned": tuning_enabled,
            "encoder": config["preprocessing"]["encoder"], "scaler": config["preprocessing"]["scaler"],
            "params": str(config["model"].get("params")), "tuned_params": str(study.best_params) if tuning_enabled else "",
            "metric": selection_metric, "mean": final_scores["validation"].mean(),
            "std": final_scores["validation"].std(ddof=1), "untuned": untuned, "floor": floor, "imputation": config["preprocessing"]["imputation"]["numeric_strategy"], "anomaly": anomaly_method,
            **{f"fold_{i}": score for i, score in enumerate(final_scores["validation"], start=1)}}
     runs = save_scores(config.get("output", {}).get("scoreboard", "results/runs.csv"), row)
-    same = runs[(runs["data"] == row["data"]) & (runs["metric"] == selection_metric)]
+    same = runs[(runs["data"] == row["data"]) & (runs["metric"] == selection_metric)
+                & (runs["cv_signature"] == cv_signature)]
     board = (same.sort_values("mean", ascending=False)
-             [["run", "model", "tuned", "encoder", "scaler", "mean", "std", "untuned", "floor", "imputation","anomaly"]]
+             [["run", "model", "tuned", "feature_selection", "min_votes", "n_features", "encoder", "scaler", "mean", "std", "untuned", "floor", "imputation","anomaly"]]
              .rename(columns={"mean": selection_metric})
              .to_string(index=False, float_format=lambda v: f"{v:.3f}"))
-    print(f"\nScoreboard (runs on the same data and metric; best first)\n{board}")
+    print(f"\nScoreboard (runs on the same data, metric and CV windows; best first)\n{board}")
     report += f"\nScoreboard:\n{board}\n"
 
     shutil.rmtree(cache_dir, ignore_errors=True)
     path = save_run(config.get("output", {}).get("results_dir", "results"), run, config, report)
     print(f"\n{refit}\nFull report (per-fold tables, tuning, confusion matrix, fairness): {path}")
 
-    runs = pd.read_csv(config["output"].get("scoreboard", "results/runs.csv"))
-    folds = [c for c in runs.columns if c.startswith("fold_")]
-    if len(runs) >= 2 and len(folds) > 0:
-        print(corrected_paired_test(runs.iloc[-2][folds], runs.iloc[-1][folds], test_train_ratio=1 / 4))
+    folds = [f"fold_{i}" for i in range(1, len(cv) + 1)]
+    if len(same) >= 2:
+        ratio = sum(len(v) / len(t) for t, v in cv) / len(cv)
+        print(corrected_paired_test(same.iloc[-2][folds], same.iloc[-1][folds], test_train_ratio=ratio))
     
     # The final fitted pipeline: what predict.py loads to predict new data.
     model_path = config.get("output", {}).get("model_path", "models/model.joblib")

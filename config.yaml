@@ -8,8 +8,10 @@ data:
   drop_columns: ["ID", "customer_id", "purchase_date", "random_noise", "spend_next_90d"]
   date_column: "purchase_date"
   prediction_horizon_days: 90
+  final_training_cutoff: "2025-05-24"  # Earliest purchase date in external test.csv
 
 test_set:
+  enabled: false  # Reserve an internal holdout only when true
   method: "temporal"
   validation_start: "2024-10-01"  # Inclusive purchase date
   validation_end: "2025-01-01"    # Exclusive purchase date
@@ -186,7 +188,7 @@ feature_selection:
   min_votes: 2
   random_state: 42
   search_space:
-    select_min_votes: {type: int, low: 1, high: 3}
+    select__min_votes: {type: int, low: 1, high: 3}
 
 anomaly_config:
     "method": "none"    # none | isolation_forest | lof

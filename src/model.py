@@ -12,6 +12,8 @@ from sklearn.naive_bayes import GaussianNB
 from xgboost import XGBClassifier
 from sklearn.base import BaseEstimator
 from sklearn.feature_selection import SelectorMixin
+from sklearn.utils.validation import check_is_fitted
+import warnings
 
 import numpy as np
 
@@ -98,14 +100,24 @@ class VoteSelector(SelectorMixin, BaseEstimator):
         self.random_state = random_state
 
     def fit(self, X, y):
+        if self.min_votes not in (1, 2, 3):
+            raise ValueError('min_votes must be 1, 2 or 3.')
+        self.n_features_in_ = X.shape[1]
         forest = RandomForestClassifier(n_estimators=200, min_samples_leaf=20, random_state=self.random_state, n_jobs=-1).fit(X, y)
         booster = GradientBoostingClassifier(random_state=self.random_state).fit(X, y)
-        lasso = LogisticRegression(l1_ratio=1.0, C=0.01, solver="liblinear").fit(X, y)
+        lasso = LogisticRegression(penalty="l1", l1_ratio=1.0, C=0.01, solver="liblinear", random_state=self.random_state).fit(X, y)
         self.votes_ = ((forest.feature_importances_ > forest.feature_importances_.mean()).astype(int)
                        + (booster.feature_importances_ > booster.feature_importances_.mean())
                        + (np.abs(lasso.coef_[0]) > 1e-8))
         self.support_ = self.votes_ >= self.min_votes
+        self.fallback_used_ = not self.support_.any()
+        if self.fallback_used_:
+            # Keep one feature: highest vote count, then forest importance.
+            best = np.lexsort((forest.feature_importances_, self.votes_))[-1]
+            self.support_[best] = True
+            warnings.warn('VoteSelector selected no features; retaining the highest-ranked feature.', RuntimeWarning)
         return self
 
     def _get_support_mask(self):
+        check_is_fitted(self, 'support_')
         return self.support_
