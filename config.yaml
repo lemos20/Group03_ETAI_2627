@@ -17,7 +17,7 @@ test_set:
   validation_end: "2025-01-01"    # Exclusive purchase date
 
 cv:
-  method: "sliding_window"  # sliding_window | expanding_window
+  method: "expanding_window"  # sliding_window | expanding_window
   n_splits: 6
   train_size: 2500  # Purchase rows per outer fold (sliding_window only)
   gap_days: 90
@@ -35,7 +35,7 @@ diagnostics:
   redundant_columns: []
 
 preprocessing:
-  encoder: "target"      # winner of the 4x4 empirical grid (onehot/ordinal/count/target x none/standard/minmax/robust),
+  encoder: "onehot"      # winner of the 4x4 empirical grid (onehot/ordinal/count/target x none/standard/minmax/robust),
   scaler: "standard"     # scored on accuracy across 15 repeated splits -- see 02_preprocessing.ipynb's grid + paired check
   imputation:
     numeric_strategy: "knn"
@@ -45,7 +45,7 @@ preprocessing:
 
 # Select the model here. Edit only its own params in models below.
 model:
-  type: "xgboost"
+  type: "hist_gradient_boosting"
 
 # Fixed starting parameters (not tuned results). Shared preprocessing and
 # temporal folds are unchanged. Optuna overrides sampled params when enabled.
@@ -109,13 +109,16 @@ models:
       random_state: 42
 
   hist_gradient_boosting:
+    decision_threshold: 0.5
     params:
-      max_iter: 100
-      learning_rate: 0.1
-      max_depth: null
+      max_iter: 250
+      learning_rate: 0.05
+      max_depth: 3
       max_leaf_nodes: 31
       min_samples_leaf: 20
-      l2_regularization: 0.0
+      l2_regularization: 1.0
+      max_features: 0.8
+      early_stopping: false
       random_state: 42
 
   naive_bayes:
@@ -143,7 +146,7 @@ models:
       n_jobs: -1
 
 tuning:
-  enabled: false
+  enabled: true
   n_trials: 50
   n_splits: 3
   n_jobs: 1
@@ -174,9 +177,36 @@ tuning:
       model__n_estimators: {type: int, low: 25, high: 400, log: true}
       model__learning_rate: {type: float, low: 0.01, high: 1.0, log: true}
     hist_gradient_boosting:
-      model__max_depth: {type: int, low: 1, high: 8}
-      model__max_iter: {type: int, low: 25, high: 400, log: true}
-      model__learning_rate: {type: float, low: 0.01, high: 1.0, log: true}
+      model__max_iter:
+        type: int
+        low: 100
+        high: 500
+      model__learning_rate:
+        type: float
+        low: 0.025
+        high: 0.15
+        log: true
+      model__max_depth:
+        type: int
+        low: 2
+        high: 5
+      model__min_samples_leaf:
+        type: int
+        low: 10
+        high: 60
+      model__l2_regularization:
+        type: float
+        low: 0.001
+        high: 20.0
+        log: true
+      model__max_features:
+        type: float
+        low: 0.75
+        high: 1.0
+      decision_threshold:
+        type: float
+        low: 0.2
+        high: 0.8
     naive_bayes:
       model__var_smoothing: {type: float, low: 1e-12, high: 1e-6, log: true}
     xgboost:
@@ -216,7 +246,7 @@ tuning:
         high: 0.8
 
 feature_selection:
-  enabled: false
+  enabled: true
   min_votes: 2
   random_state: 42
   search_space:

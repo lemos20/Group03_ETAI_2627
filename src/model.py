@@ -126,7 +126,7 @@ class VoteSelector(SelectorMixin, BaseEstimator):
         self.n_features_in_ = X.shape[1]
         forest = RandomForestClassifier(n_estimators=200, min_samples_leaf=20, random_state=self.random_state, n_jobs=-1).fit(X, y)
         booster = GradientBoostingClassifier(random_state=self.random_state).fit(X, y)
-        lasso = LogisticRegression(penalty="l1", l1_ratio=1.0, C=0.01, solver="liblinear", random_state=self.random_state).fit(X, y)
+        lasso = LogisticRegression(l1_ratio=1.0, C=0.01, solver="liblinear", random_state=self.random_state).fit(X, y)
         self.votes_ = ((forest.feature_importances_ > forest.feature_importances_.mean()).astype(int)
                        + (booster.feature_importances_ > booster.feature_importances_.mean())
                        + (np.abs(lasso.coef_[0]) > 1e-8))
