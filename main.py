@@ -42,6 +42,8 @@ def load_config(path: str = "config.yaml") -> dict:
             "type": selected,
             "params": dict(available[selected].get("params") or {}),
         }
+        if "decision_threshold" in available[selected]:
+            config["model"]["decision_threshold"] = available[selected]["decision_threshold"]
 
     return config
 
@@ -122,13 +124,15 @@ def main():
     floor_pipeline = build_pipeline(config["preprocessing"], {"type": "dummy"})
     floor_scores, _ = cross_validate_pipeline(floor_pipeline, X_dev, y_dev, cv,
                                               {selection_metric: scorers[selection_metric]}, selection_metric, n_jobs)
-    fold_scores, oof_proba = cross_validate_pipeline(pipeline, X_dev, y_dev, cv, scorers, selection_metric, n_jobs)
+    fold_scores, oof_proba, oof_pred = cross_validate_pipeline(
+        pipeline, X_dev, y_dev, cv, scorers, selection_metric, n_jobs, return_predictions=True)
     floor, untuned = floor_scores["validation"].mean(), fold_scores["validation"].mean()
 
     print("\nDefault hyperparameters")
     print(f"  {selection_metric}: {untuned:.3f} ± {fold_scores['validation'].std(ddof=1):.3f}   "
           f"train-validation gap: {fold_scores['gap'].mean():+.3f}   no-model floor: {floor:.3f}")
-    report = (split_report + "\n\n" + f"Hyperparameters: {config['model'].get('params')}\n\n"
+    report = (split_report + "\n\n" + f"Hyperparameters: {config['model'].get('params')}\n"
+              + f"Initial decision threshold: {getattr(pipeline, 'decision_threshold', 'native')}\n\n"
               + cv_report(fold_scores, metrics, selection_metric, "Cross-validation")
               + f"\n\nNo-model floor (dummy, same folds): {selection_metric} = {floor:.3f}")
     final_scores = fold_scores
@@ -149,7 +153,7 @@ def main():
 
         # Honest estimate on the same outer folds; its out-of-fold probabilities feed the reports.
         print(f"\nTuning ({n_trials} trials, nested CV) ... this takes a while", flush=True)
-        final_scores, oof_proba = nested_cross_validate(pipeline,X_dev,y_dev,extras_dev,cv,config,scorers,selection_metric,search_space,n_trials,tuning_seed,n_jobs=n_jobs)
+        final_scores, oof_proba, oof_pred = nested_cross_validate(pipeline,X_dev,y_dev,extras_dev,cv,config,scorers,selection_metric,search_space,n_trials,tuning_seed,n_jobs=n_jobs, return_predictions=True)
         print(f"  {selection_metric}: {final_scores['validation'].mean():.3f} ± "
               f"{final_scores['validation'].std(ddof=1):.3f}   (honest estimate of the tuned model)")
         report += "\n\n" + cv_report(final_scores, metrics, selection_metric,
@@ -170,10 +174,14 @@ def main():
     print(f"\nAll metrics ({'tuned model' if tuning_enabled else 'default hyperparameters'}, mean ± std)")
     for name in metrics:
         print(f"  {name:<18s} {final_scores[name].mean():.3f} ± {final_scores[name].std(ddof=1):.3f}")
-    report += "\n\n" + oof_classification_report(y_dev, oof_proba)
-    report += "\n" + fairness_report(y_dev, oof_proba, extras_dev, sensitive_attr=config["data"]["sensitive_attr"])
+    report += "\n\nOut-of-fold predictions, development set:\n" + oof_classification_report(y_dev, oof_proba, predictions=oof_pred)
+    report += "\n" + fairness_report(y_dev, oof_proba, extras_dev, sensitive_attr=config["data"]["sensitive_attr"], predictions=oof_pred)
 
     pipeline.fit(X_dev, y_dev)
+    final_threshold = getattr(pipeline, "decision_threshold", None)
+    threshold_report = f"Final decision threshold: {final_threshold if final_threshold is not None else 'native'}"
+    print(threshold_report)
+    report += "\n" + threshold_report + "\n"
     feature_names = pipeline[:-1].get_feature_names_out()
     selector = pipeline.named_steps.get("select")
     final_votes = selector.min_votes if selector is not None else None
@@ -195,37 +203,27 @@ def main():
         ext_path = ext_test_cfg["path"]
         df_ext_raw = load_data(ext_path)
         df_ext_clean = clean_dataset(df_ext_raw, config["diagnostics"], config["data"])
-        target_col = config["data"]["target"]
+        X_ext, y_ext, extras_ext = split_features_target(df_ext_clean, config["data"], mnar_sources)
+        ext_pred = pipeline.predict(X_ext)
 
-        if target_col in df_ext_clean.columns:
-            X_ext, y_ext, extras_ext = split_features_target(df_ext_clean, config["data"], mnar_sources)
+        if y_ext is not None:
             ext_proba = pipeline.predict_proba(X_ext)[:, 1]
             ext_auc = roc_auc_score(y_ext, ext_proba)
             print(f"\nExternal test ({ext_path}) | ROC AUC: {ext_auc:.3f}")
             ext_report = (
                 f"\nExternal test ({ext_path}) | ROC AUC: {ext_auc:.3f}\n"
-                + oof_classification_report(y_ext, ext_proba)
+                + oof_classification_report(y_ext, ext_proba, predictions=ext_pred)
                 + "\n"
-                + fairness_report(y_ext, ext_proba, extras_ext, sensitive_attr=config["data"]["sensitive_attr"])
+                + fairness_report(y_ext, ext_proba, extras_ext, sensitive_attr=config["data"]["sensitive_attr"], predictions=ext_pred)
             )
             print(ext_report)
             report += ext_report
         else:
-            drop_cols = [c for c in config["data"].get("drop_columns", []) if c in df_ext_clean.columns]
-            sens = config["data"].get("sensitive_attr")
-            if sens and sens in df_ext_clean.columns:
-                drop_cols.append(sens)
-            X_ext = df_ext_clean.drop(columns=drop_cols)
-            for src in mnar_sources:
-                if src in X_ext.columns and f"{src}_missing" in X_dev.columns:
-                    X_ext[f"{src}_missing"] = X_ext[src].isna().astype(int)
-            X_ext = X_ext.reindex(columns=X_dev.columns, fill_value=0)
-            ext_proba = pipeline.predict_proba(X_ext)[:, 1]
             out_path = ext_test_cfg.get("predictions_output", f"results/test_predictions_{run}.csv")
             os.makedirs(os.path.dirname(out_path) or ".", exist_ok=True)
             pd.DataFrame({
-                "ID": df_ext_raw[config["diagnostics"]["id_column"]],
-                "repeat_purchase_90d": (ext_proba >= 0.5).astype(int),
+                config["diagnostics"]["id_column"]: df_ext_raw[config["diagnostics"]["id_column"]],
+                config["data"]["target"]: ext_pred,
             }).to_csv(out_path, index=False)
             msg = f"\nExternal test ({ext_path}): predictions saved to {out_path}\n"
             print(msg)
@@ -235,7 +233,7 @@ def main():
                          [(dates.iloc[t].min().isoformat(), dates.iloc[t].max().isoformat(), len(t),
                            dates.iloc[v].min().isoformat(), dates.iloc[v].max().isoformat(), len(v))
                           for t, v in cv]))
-    row = {"feature_selection": selection_enabled, "min_votes": final_votes,
+    row = {"decision_threshold": final_threshold, "feature_selection": selection_enabled, "min_votes": final_votes,
            "n_features": len(feature_names), "cv_signature": cv_signature, "run": run, "data": config["data"]["path"], "model": model_type, "tuned": tuning_enabled,
            "encoder": config["preprocessing"]["encoder"], "scaler": config["preprocessing"]["scaler"],
            "params": str(config["model"].get("params")), "tuned_params": str(study.best_params) if tuning_enabled else "",
@@ -246,7 +244,7 @@ def main():
     same = runs[(runs["data"] == row["data"]) & (runs["metric"] == selection_metric)
                 & (runs["cv_signature"] == cv_signature)]
     board = (same.sort_values("mean", ascending=False)
-             [["run", "model", "tuned", "feature_selection", "min_votes", "n_features", "encoder", "scaler", "mean", "std", "untuned", "floor", "imputation","anomaly"]]
+             [["run", "model", "tuned", "decision_threshold", "feature_selection", "min_votes", "n_features", "encoder", "scaler", "mean", "std", "untuned", "floor", "imputation","anomaly"]]
              .rename(columns={"mean": selection_metric})
              .to_string(index=False, float_format=lambda v: f"{v:.3f}"))
     print(f"\nScoreboard (runs on the same data, metric and CV windows; best first)\n{board}")

@@ -65,6 +65,24 @@ def build_model(model_config: dict):
 
     return _MODELS[model_type](**params)
 
+class ThresholdPipeline(Pipeline):
+    """Binary classifier pipeline with a cloneable decision threshold.
+
+    Probability-based metrics still use the original predict_proba.
+    The threshold is part of the estimator and is saved with joblib.
+    """
+    def __init__(self, steps, *, memory=None, verbose=False, decision_threshold=0.5):
+        super().__init__(steps, memory=memory, verbose=verbose)
+        self.decision_threshold = decision_threshold
+
+    def predict(self, X, **params):
+        if not 0 <= self.decision_threshold <= 1:
+            raise ValueError("decision_threshold must be between 0 and 1.")
+        if not np.array_equal(self.classes_, [0, 1]):
+            raise ValueError("ThresholdPipeline requires binary classes 0 and 1.")
+        return (self.predict_proba(X, **params)[:, 1] >= self.decision_threshold).astype(int)
+
+
 def build_pipeline(preprocessing_config: dict, model_config: dict, selection_config: dict = None,
                    memory=None, anomaly_config: dict = None) -> Pipeline:
     """
@@ -86,6 +104,9 @@ def build_pipeline(preprocessing_config: dict, model_config: dict, selection_con
         steps.append(("select", VoteSelector(min_votes=selection_config.get("min_votes", 2),
                                              random_state=selection_config.get("random_state"))))
     steps.append(("model", build_model(model_config)))
+    if model_config['type'] == 'xgboost' or 'decision_threshold' in model_config:
+        return ThresholdPipeline(steps, memory=memory,
+                                 decision_threshold=model_config.get('decision_threshold', 0.5))
     return Pipeline(steps, memory=memory)
 
 class VoteSelector(SelectorMixin, BaseEstimator):
