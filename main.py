@@ -224,8 +224,8 @@ def main():
             out_path = ext_test_cfg.get("predictions_output", f"results/test_predictions_{run}.csv")
             os.makedirs(os.path.dirname(out_path) or ".", exist_ok=True)
             pd.DataFrame({
-                "id": df_ext_raw[config["diagnostics"]["id_column"]],
-                "pred": (ext_proba >= 0.5).astype(int),
+                "ID": df_ext_raw[config["diagnostics"]["id_column"]],
+                "repeat_purchase_90d": (ext_proba >= 0.5).astype(int),
             }).to_csv(out_path, index=False)
             msg = f"\nExternal test ({ext_path}): predictions saved to {out_path}\n"
             print(msg)

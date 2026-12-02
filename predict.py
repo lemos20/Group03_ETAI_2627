@@ -12,9 +12,8 @@ def predict(df: pd.DataFrame, pipeline, config: dict) -> pd.DataFrame:
     clean = clean_dataset(df, config["diagnostics"])
     X, _, _ = split_features_target(clean, config["data"], config["preprocessing"]["mnar_indicator_sources"])
     probability = pipeline.predict_proba(X)[:, 1]
-    return pd.DataFrame({"id": df[config["diagnostics"]["id_column"]],
-                         "probability": probability,
-                         "prediction": (probability >= 0.5).astype(int)})
+    return pd.DataFrame({"ID": df[config["diagnostics"]["id_column"]],
+                         "repeat_purchase_90d": (probability >= 0.5).astype(int)})
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Predict a CSV with the model saved by main.py.")
