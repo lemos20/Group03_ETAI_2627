@@ -12,6 +12,8 @@ from sklearn.naive_bayes import GaussianNB
 from xgboost import XGBClassifier
 from sklearn.base import BaseEstimator
 from sklearn.feature_selection import SelectorMixin
+from sklearn.utils.validation import check_is_fitted
+import warnings
 
 import numpy as np
 
@@ -63,6 +65,24 @@ def build_model(model_config: dict):
 
     return _MODELS[model_type](**params)
 
+class ThresholdPipeline(Pipeline):
+    """Binary classifier pipeline with a cloneable decision threshold.
+
+    Probability-based metrics still use the original predict_proba.
+    The threshold is part of the estimator and is saved with joblib.
+    """
+    def __init__(self, steps, *, memory=None, verbose=False, decision_threshold=0.5):
+        super().__init__(steps, memory=memory, verbose=verbose)
+        self.decision_threshold = decision_threshold
+
+    def predict(self, X, **params):
+        if not 0 <= self.decision_threshold <= 1:
+            raise ValueError("decision_threshold must be between 0 and 1.")
+        if not np.array_equal(self.classes_, [0, 1]):
+            raise ValueError("ThresholdPipeline requires binary classes 0 and 1.")
+        return (self.predict_proba(X, **params)[:, 1] >= self.decision_threshold).astype(int)
+
+
 def build_pipeline(preprocessing_config: dict, model_config: dict, selection_config: dict = None,
                    memory=None, anomaly_config: dict = None) -> Pipeline:
     """
@@ -84,6 +104,9 @@ def build_pipeline(preprocessing_config: dict, model_config: dict, selection_con
         steps.append(("select", VoteSelector(min_votes=selection_config.get("min_votes", 2),
                                              random_state=selection_config.get("random_state"))))
     steps.append(("model", build_model(model_config)))
+    if model_config['type'] == 'xgboost' or 'decision_threshold' in model_config:
+        return ThresholdPipeline(steps, memory=memory,
+                                 decision_threshold=model_config.get('decision_threshold', 0.5))
     return Pipeline(steps, memory=memory)
 
 class VoteSelector(SelectorMixin, BaseEstimator):
@@ -98,14 +121,24 @@ class VoteSelector(SelectorMixin, BaseEstimator):
         self.random_state = random_state
 
     def fit(self, X, y):
+        if self.min_votes not in (1, 2, 3):
+            raise ValueError('min_votes must be 1, 2 or 3.')
+        self.n_features_in_ = X.shape[1]
         forest = RandomForestClassifier(n_estimators=200, min_samples_leaf=20, random_state=self.random_state, n_jobs=-1).fit(X, y)
         booster = GradientBoostingClassifier(random_state=self.random_state).fit(X, y)
-        lasso = LogisticRegression(l1_ratio=1.0, C=0.01, solver="liblinear").fit(X, y)
+        lasso = LogisticRegression(l1_ratio=1.0, C=0.01, solver="liblinear", random_state=self.random_state).fit(X, y)
         self.votes_ = ((forest.feature_importances_ > forest.feature_importances_.mean()).astype(int)
                        + (booster.feature_importances_ > booster.feature_importances_.mean())
                        + (np.abs(lasso.coef_[0]) > 1e-8))
         self.support_ = self.votes_ >= self.min_votes
+        self.fallback_used_ = not self.support_.any()
+        if self.fallback_used_:
+            # Keep one feature: highest vote count, then forest importance.
+            best = np.lexsort((forest.feature_importances_, self.votes_))[-1]
+            self.support_[best] = True
+            warnings.warn('VoteSelector selected no features; retaining the highest-ranked feature.', RuntimeWarning)
         return self
 
     def _get_support_mask(self):
+        check_is_fitted(self, 'support_')
         return self.support_
