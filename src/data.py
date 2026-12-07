@@ -11,7 +11,7 @@ purchase.
 """
 import pandas as pd
 import numpy as np
-from src.data_diagnosis import (DATE_COL, ID_COLS, find_empty_rows, find_invalid_history_values, find_unexpected_missing, link_previous_occasion, relational_rule_report)
+from src.data_diagnosis import (DATE_COL, ID_COLS, find_empty_rows, find_invalid_history_values, find_unexpected_missing, link_previous_occasion, relational_rule_report, audit_changes, missing_breakdown)
 from pathlib import Path
 import logging
 
@@ -300,6 +300,14 @@ def clean_data(df: pd.DataFrame, history: pd.DataFrame | None = None, cfg: dict 
     if violations.sum():
         logger.warning("Rows still break history rules after cleaning: %s", violations[violations > 0].to_dict())
 
+    common_cols = [c for c in df.columns if c in out.columns]
     out.attrs["cleaning_report"] = report
+    out.attrs["audit_changes"] = audit_changes(df[common_cols], out[common_cols], s["tolerance"])
+    history_cols = [c for c in missing_breakdown(df, out).index if c in df.columns and c in out.columns]
+    if history_cols:
+        out.attrs["missing_breakdown"] = missing_breakdown(
+            df.assign(prior_purchase_count=out["prior_purchase_count"]),
+            out,
+        )
     logger.info("Cleaning report: %s", report)
     return out

@@ -256,13 +256,32 @@ def main():
     report += f"\nScoreboard:\n{board}\n"
 
     shutil.rmtree(cache_dir, ignore_errors=True)
+
+    cleaning_sections = []
+    cleaning_report = df_repaired.attrs.get("cleaning_report")
+    if cleaning_report is not None:
+        cleaning_sections.append(f"Cleaning report summary: {cleaning_report}")
+
+    changes_df = df_repaired.attrs.get("audit_changes")
+    if changes_df is not None and not changes_df.empty:
+        cleaning_sections.append("Cleaning cell audit:\n" + changes_df.to_string())
+
+    breakdown_df = df_repaired.attrs.get("missing_breakdown")
+    if breakdown_df is not None and not breakdown_df.empty:
+        cleaning_sections.append("History missing breakdown:\n" + breakdown_df.to_string())
+
+    if cleaning_sections:
+        report += "\n\n" + "\n\n".join(cleaning_sections) + "\n"
+        
     path = save_run(config.get("output", {}).get("results_dir", "results"), run, config, report)
     print(f"\n{refit}\nFull report (per-fold tables, tuning, confusion matrix, fairness): {path}")
 
     folds = [f"fold_{i}" for i in range(1, len(cv) + 1)]
     if len(same) >= 2:
         ratio = sum(len(v) / len(t) for t, v in cv) / len(cv)
-        print(corrected_paired_test(same.iloc[-2][folds], same.iloc[-1][folds], test_train_ratio=ratio))
+        paired_result = corrected_paired_test(same.iloc[-2][folds], same.iloc[-1][folds], test_train_ratio=ratio)
+        print(paired_result)
+        report += f"\nCorrected paired test (last two runs):\n{paired_result}\n"
     
     # The final fitted pipeline: what predict.py loads to predict new data.
     model_path = config.get("output", {}).get("model_path", "models/model.joblib")
