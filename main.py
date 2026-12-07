@@ -268,7 +268,15 @@ def main():
     model_path = config.get("output", {}).get("model_path", "models/model.joblib")
     os.makedirs(os.path.dirname(model_path) or ".", exist_ok=True)
     pipeline.set_params(memory=None)                # the cache folder was deleted; the saved model doesn't need it
-    joblib.dump(pipeline, model_path)
+    artifact = {
+        "pipeline": pipeline,
+        "decision_threshold": float(final_threshold) if final_threshold is not None else 0.5,
+        "run": run,
+        "model_type": model_type,
+        "selection_metric": selection_metric,
+        "cv_mean": float(final_scores["validation"].mean()),
+    }
+    joblib.dump(artifact, model_path)
 
     # The purchase history of the training data: predict.py needs it to clean new purchases.
     history_path = config.get("output", {}).get("history_path", "models/history.joblib")
