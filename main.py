@@ -17,7 +17,7 @@ import sys
 import os
 import joblib
 
-from src.data import load_data
+from src.data import load_data, drop_empty_rows, build_history, clean_data
 from src.preprocessing import clean_dataset, drop_duplicate_rows, split_features_target, split_dev_test, build_cv
 from src.model import build_pipeline
 from src.evaluate import cross_validate_pipeline, cv_report, oof_classification_report, fairness_report, build_scorers, corrected_paired_test
@@ -54,10 +54,15 @@ def main():
     run = datetime.now().strftime("%Y%m%d_%H%M%S")
     model_type = config["model"]["type"]
 
+    cleaning_config = config.get("cleaning")
     df_raw = load_data(config["data"]["path"])
+    df_raw, _ = drop_empty_rows(df_raw)                       # training only: rows with every feature missing
+    df_raw = df_raw.reset_index(drop=True)
+    history = build_history(df_raw, cleaning_config)          # earlier purchases of each customer (saved with the model)
+    df_repaired = clean_data(df_raw, history, cleaning_config)
 
     df_clean = clean_dataset(
-        df_raw,
+        df_repaired,
         config["diagnostics"],
         config["data"]
     )
@@ -264,6 +269,11 @@ def main():
     os.makedirs(os.path.dirname(model_path) or ".", exist_ok=True)
     pipeline.set_params(memory=None)                # the cache folder was deleted; the saved model doesn't need it
     joblib.dump(pipeline, model_path)
+
+    # The purchase history of the training data: predict.py needs it to clean new purchases.
+    history_path = config.get("output", {}).get("history_path", "models/history.joblib")
+    os.makedirs(os.path.dirname(history_path) or ".", exist_ok=True)
+    joblib.dump(history, history_path)
 
 
 if __name__ == "__main__":

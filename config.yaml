@@ -2,13 +2,14 @@
 # Nothing here is hardcoded in the source files below -- everything tunable lives in this one place.
 
 data:
-  path: "data/cleaned/train_cleaned.csv"
+  path: "data/raw/train.csv"
   target: "repeat_purchase_90d"
   sensitive_attr: []          # excluded from model features, used only to audit fairness
   drop_columns: ["ID", "customer_id", "purchase_date", "random_noise", "spend_next_90d"]
   date_column: "purchase_date"
   prediction_horizon_days: 90
   final_training_cutoff: "2025-05-24"  # Earliest purchase date in external test.csv
+ 
 
 test_set:
   enabled: false  # Reserve an internal holdout only when true
@@ -33,6 +34,12 @@ diagnostics:
   validity_rules: {}
   canonical_categories: {} 
   redundant_columns: []
+
+cleaning:
+  tolerance: 0.01
+  chain_tolerance: 0.05
+  placeholder_value: 1000000000   # artificial sentinel found in spend_365d
+  annual_window_days: 365
 
 preprocessing:
   encoder: "onehot"      # winner of the 4x4 empirical grid (onehot/ordinal/count/target x none/standard/minmax/robust),
@@ -266,3 +273,4 @@ output:
   results_dir: "results"   # each run's full report is saved here as a timestamped .txt file
   scoreboard: "results/runs.csv"
   model_path: "models/model.joblib"
+  history_path: "models/history.joblib"
