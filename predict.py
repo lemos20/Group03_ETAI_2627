@@ -5,6 +5,7 @@ import yaml
 
 from src.preprocessing import clean_dataset, split_features_target
 from src.data import clean_data, load_data
+from src.customer_enrichment import enrich_with_customers
 
 def load_model_artifact(model_path: str):
     """Load either a packed artifact dict or a raw sklearn pipeline (backward compatible)."""
@@ -21,6 +22,7 @@ def predict(df: pd.DataFrame, pipeline, history: pd.DataFrame, config: dict, thr
     """
     repaired = clean_data(df, history, config.get("cleaning"))
     clean = clean_dataset(repaired, config["diagnostics"], config["data"])
+    clean = enrich_with_customers(clean,customers_path=config["data"].get("customers_path"),date_col=config["data"]["date_column"],)
     X, _, _ = split_features_target(clean, config["data"], config["preprocessing"].get("mnar_indicator_sources", []))
     probability = pipeline.predict_proba(X)[:, 1]
     id_column = config["diagnostics"]["id_column"]

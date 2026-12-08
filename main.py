@@ -17,6 +17,7 @@ import sys
 import os
 import joblib
 
+from src.customer_enrichment import enrich_with_customers
 from src.data import load_data, drop_empty_rows, build_history, clean_data
 from src.preprocessing import clean_dataset, drop_duplicate_rows, split_features_target, split_dev_test, build_cv
 from src.model import build_pipeline
@@ -71,6 +72,12 @@ def main():
         df_clean,
         config["diagnostics"].get("id_column")
     )
+
+    df_clean = enrich_with_customers(
+    df_clean,
+    customers_path=config["data"].get("customers_path"),
+    date_col=config["data"]["date_column"],
+)
 
     mnar_sources = config["preprocessing"].get(
         "mnar_indicator_sources", []
