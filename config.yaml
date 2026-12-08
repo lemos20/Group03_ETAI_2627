@@ -48,8 +48,50 @@ preprocessing:
   imputation:
     numeric_strategy: "knn"
     categorical_strategy: "most_frequent"
-  numeric_features: ["Total a Pagar", "Total Bruto", "Total Liquido", "Total Imp_", "Total Portes","Total Desc_ Global","Total Desc_ Linha","Custo","N_ Detalhes","invoice_count_current_purchase","days_since_previous_purchase","customer_tenure_days","prior_purchase_count","prior_total_spend","prior_mean_purchase_value","prior_std_purchase_value","prior_min_purchase_value","prior_max_purchase_value","prior_mean_gap_days","prior_std_gap_days","purchase_count_30d","spend_30d","purchase_count_90d","spend_90d","purchase_count_180d","spend_180d","purchase_count_365d","spend_365d","years_since_customer_start"]
-  categorical_features: ["payment_type", "salesperson", "commercial_zone", "transport_method", "warehouse", "document_series", commercial_region, "company_name"]
+  numeric_features:
+    - "Total a Pagar"
+    - "Total Bruto"
+    - "Total Liquido"
+    - "Total Imp_"
+    - "Total Portes"
+    - "Total Desc_ Global"
+    - "Total Desc_ Linha"
+    - "Custo"
+    - "N_ Detalhes"
+    - "invoice_count_current_purchase"
+    - "days_since_previous_purchase"
+    - "customer_tenure_days"
+    - "prior_purchase_count"
+    - "prior_total_spend"
+    - "prior_mean_purchase_value"
+    - "prior_std_purchase_value"
+    - "prior_min_purchase_value"
+    - "prior_max_purchase_value"
+    - "prior_mean_gap_days"
+    - "prior_std_gap_days"
+    - "purchase_count_30d"
+    - "spend_30d"
+    - "purchase_count_90d"
+    - "spend_90d"
+    - "purchase_count_180d"
+    - "spend_180d"
+    - "purchase_count_365d"
+    - "spend_365d"
+    - "years_since_customer_start"
+    - "custo_zero"
+    - "custo_superior_liquido"
+  categorical_features:
+    - "payment_type"
+    - "salesperson"
+    - "commercial_zone"
+    - "transport_method"
+    - "warehouse"
+    - "document_series"
+    - "invoice_grupo"
+    - "country_or_region"
+    - "commercial_region"
+    - "municipality"
+    - "company_name"
 
 # Select the model here. Edit only its own params in models below.
 model:
@@ -117,15 +159,15 @@ models:
       random_state: 42
 
   hist_gradient_boosting:
-    decision_threshold: 0.5
+    decision_threshold: 0.4
     params:
-      max_iter: 250
-      learning_rate: 0.05
-      max_depth: 3
+      max_iter: 150
+      learning_rate: 0.04
+      max_depth: 2
       max_leaf_nodes: 31
-      min_samples_leaf: 20
-      l2_regularization: 1.0
-      max_features: 0.8
+      min_samples_leaf: 50
+      l2_regularization: 0.01
+      max_features: 0.9
       early_stopping: false
       random_state: 42
 
