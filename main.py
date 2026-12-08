@@ -59,7 +59,7 @@ def main():
     df_raw = load_data(config["data"]["path"])
     df_raw, _ = drop_empty_rows(df_raw)                       # training only: rows with every feature missing
     df_raw = df_raw.reset_index(drop=True)
-    history = build_history(df_raw, cleaning_config)          # earlier purchases of each customer (saved with the model)
+    history = build_history(df_raw, cleaning_config)          # earlier purchases of each customer (in memory)
     df_repaired = clean_data(df_raw, history, cleaning_config)
 
     df_clean = clean_dataset(
@@ -311,10 +311,6 @@ def main():
     }
     joblib.dump(artifact, model_path)
 
-    # The purchase history of the training data: predict.py needs it to clean new purchases.
-    history_path = config.get("output", {}).get("history_path", "models/history.joblib")
-    os.makedirs(os.path.dirname(history_path) or ".", exist_ok=True)
-    joblib.dump(history, history_path)
 
 
 if __name__ == "__main__":
