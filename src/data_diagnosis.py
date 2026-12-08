@@ -146,7 +146,7 @@ def link_previous_occasion(df: pd.DataFrame, history: pd.DataFrame, chain_tol: f
     left = left[left[DATE_COL].notna()].sort_values(DATE_COL)
     right = history.rename(columns={"ID": "prev_ID", "prior_purchase_count": "prev_n", "prior_total_spend": "prev_total",
                                     "Total a Pagar": "prev_paid", "prior_max_clean": "prev_max"})
-    right = right.assign(prev_date=right[DATE_COL]).sort_values(DATE_COL)
+    right = right.assign(prev_date=right[DATE_COL], ambiguous=right.duplicated(["customer_id", DATE_COL], keep=False)).sort_values(DATE_COL)
     merged = pd.merge_asof(left, right, on=DATE_COL, by="customer_id",
                            allow_exact_matches=False, direction="backward")
     prev = merged.set_index("pos").reindex(np.arange(len(df)))
@@ -155,7 +155,7 @@ def link_previous_occasion(df: pd.DataFrame, history: pd.DataFrame, chain_tol: f
     n = df["prior_purchase_count"].to_numpy(dtype=float)
     total = df["prior_total_spend"].to_numpy(dtype=float)
     prev["chained"] = (n == prev["prev_n"].to_numpy(dtype=float) + 1) & np.isclose(
-        total, prev["prev_total"].to_numpy(dtype=float) + prev["prev_paid"].to_numpy(dtype=float), atol=chain_tol)
+        total, prev["prev_total"].to_numpy(dtype=float) + prev["prev_paid"].to_numpy(dtype=float), atol=chain_tol, rtol=0) & ~prev["ambiguous"].fillna(True).to_numpy(dtype=bool)
     prev["gap_days"] = (df[DATE_COL] - prev["prev_date"]).dt.days
     return prev
 
