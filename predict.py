@@ -19,7 +19,7 @@ def predict(df: pd.DataFrame, pipeline, config: dict, threshold: float = 0.5) ->
 
     Raw purchases are prepared without historical reconstruction; no row is dropped.
     """
-    repaired = prepare_transaction_features(df, config.get("cleaning"))
+    repaired = prepare_transaction_features(df)
     clean = clean_dataset(repaired, config["diagnostics"], config["data"])
     clean = enrich_with_customers(clean,customers_path=config["data"].get("customers_path"),date_col=config["data"]["date_column"],)
     X, _, _ = split_features_target(clean, config["data"], config["preprocessing"].get("mnar_indicator_sources", []))
