@@ -35,8 +35,8 @@ diagnostics:
   redundant_columns: []
 
 preprocessing:
-  encoder: "onehot"      # winner of the 4x4 empirical grid (onehot/ordinal/count/target x none/standard/minmax/robust),
-  scaler: "standard"     # scored on accuracy across 15 repeated splits -- see 02_preprocessing.ipynb's grid + paired check
+  encoder: "onehot"  # onehot | target | ordinal | leaveoneout
+  scaler: "standard"    
   imputation:
     numeric_strategy: "knn"
     categorical_strategy: "most_frequent"
@@ -45,7 +45,7 @@ preprocessing:
 
 # Select the model here. Edit only its own params in models below.
 model:
-  type: "hist_gradient_boosting"
+  type: "random_forest"  # dummy | logistic_regression | decision_tree | random_forest | oblique_random_forest | adaboost | gradient_boosting | hist_gradient_boosting | naive_bayes | xgboost
 
 # Fixed starting parameters (not tuned results). Shared preprocessing and
 # temporal folds are unchanged. Optuna overrides sampled params when enabled.
@@ -71,12 +71,17 @@ models:
       random_state: 42
 
   random_forest:
+    decision_threshold: 0.5
     params:
-      n_estimators: 200
-      max_depth: null
+      n_estimators: 300
+      criterion: gini
+      max_depth: 8
       max_features: sqrt
-      min_samples_split: 2
+      min_samples_split: 10
       min_samples_leaf: 5
+      bootstrap: true
+      max_samples: 0.8
+      class_weight: null
       random_state: 42
       n_jobs: -1
 
@@ -122,7 +127,7 @@ models:
       random_state: 42
 
   naive_bayes:
-    # GaussianNB does not accept random_state.
+    decision_threshold: 0.5
     params:
       var_smoothing: 1.0e-9
 
@@ -146,8 +151,8 @@ models:
       n_jobs: -1
 
 tuning:
-  enabled: true
-  n_trials: 50
+  enabled: True
+  n_trials: 100
   n_splits: 3
   n_jobs: 1
   train_size: 700  # Purchase rows per inner fold (sliding_window only)
@@ -161,9 +166,38 @@ tuning:
     logistic_regression:
       model__C: {type: float, low: 0.0001, high: 100, log: true}
     random_forest:
-      model__max_depth: {type: int, low: 2, high: 30}
-      model__min_samples_leaf: {type: int, low: 1, high: 200, log: true}
-      model__max_features: {type: categorical, choices: ["sqrt", 0.5, 1.0]}
+      model__n_estimators:
+        type: int
+        low: 150
+        high: 500
+      model__max_depth:
+        type: int
+        low: 3
+        high: 15
+      model__min_samples_split:
+        type: int
+        low: 2
+        high: 40
+      model__min_samples_leaf:
+        type: int
+        low: 2
+        high: 50
+        log: true
+      model__max_features:
+        type: float
+        low: 0.2
+        high: 1.0
+      model__max_samples:
+        type: float
+        low: 0.6
+        high: 1.0
+      model__criterion:
+        type: categorical
+        choices: ["gini", "entropy"]
+      decision_threshold:
+        type: float
+        low: 0.2
+        high: 0.8
     oblique_random_forest:
       model__estimator__tree__max_depth: {type: int, low: 2, high: 30}
       model__estimator__tree__min_samples_leaf: {type: int, low: 1, high: 200, log: true}
@@ -208,7 +242,15 @@ tuning:
         low: 0.2
         high: 0.8
     naive_bayes:
-      model__var_smoothing: {type: float, low: 1e-12, high: 1e-6, log: true}
+      model__var_smoothing:
+        type: float
+        low: 1.0e-12
+        high: 1.0
+        log: true
+      decision_threshold:
+        type: float
+        low: 0.2
+        high: 0.8 
     xgboost:
       model__n_estimators:
         type: int
@@ -246,14 +288,14 @@ tuning:
         high: 0.8
 
 feature_selection:
-  enabled: true
+  enabled: false
   min_votes: 2
   random_state: 42
   search_space:
     select__min_votes: {type: int, low: 1, high: 3}
 
 anomaly_config:
-    "method": "none"    # none | isolation_forest | lof
+    "method": "isolation_forest"    # none | isolation_forest | lof
     "n_neighbors": 20             # lof: larger than the largest group of identical rows
     "random_state": 42            # isolation_forest
 
