@@ -6,8 +6,7 @@ Every rule below was derived and checked in ``notebooks/01_data_cleaning.ipynb``
 The rules use only (a) the row being cleaned and (b) the customer's *earlier*
 purchases found in a ``history`` table built from the training data. They never
 use the targets and never look at other rows of the data being cleaned, so the
-same code works for the training set, for ``test.csv`` and for a single new
-purchase.
+same code can repair rows when an appropriate earlier-purchase history is available.
 """
 import pandas as pd
 import numpy as np
@@ -96,8 +95,7 @@ def build_history(df: pd.DataFrame, cfg: dict | None = None) -> pd.DataFrame:
 
     One row per purchase occasion, with the date, the amount paid, the purchase
     count and total before it, and the *trusted* prior maximum (rebuilt from the
-    history, see ``clean_data``). It is saved with the model and is the only
-    source of information about earlier purchases at prediction time.
+    history, see ``clean_data``). The training workflow uses this table in memory.
     """
     s = _settings(cfg)
     _require_columns(df)
