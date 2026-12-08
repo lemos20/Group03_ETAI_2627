@@ -214,7 +214,7 @@ def main():
     if ext_test_cfg.get("enabled", False):
         ext_path = ext_test_cfg["path"]
         df_ext_raw = load_data(ext_path)
-        df_ext_prepared = prepare_transaction_features(df_ext_raw)
+        df_ext_prepared = prepare_transaction_features(df_ext_raw, cleaning_config)
         df_ext_clean = clean_dataset(df_ext_prepared, config["diagnostics"], config["data"])
 
         df_ext_clean = enrich_with_customers(
