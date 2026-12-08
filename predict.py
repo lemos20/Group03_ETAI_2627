@@ -4,7 +4,7 @@ import pandas as pd
 import yaml
 
 from src.preprocessing import clean_dataset, split_features_target
-from src.data import clean_data, load_data
+from src.data import prepare_transaction_features, load_data
 from src.customer_enrichment import enrich_with_customers
 
 def load_model_artifact(model_path: str):
@@ -14,13 +14,12 @@ def load_model_artifact(model_path: str):
         return loaded["pipeline"], loaded.get("decision_threshold", 0.5), loaded
     return loaded, getattr(loaded, "decision_threshold", 0.5), {}
 
-def predict(df: pd.DataFrame, pipeline, history: pd.DataFrame, config: dict, threshold: float = 0.5) -> pd.DataFrame:
+def predict(df: pd.DataFrame, pipeline, config: dict, threshold: float = 0.5) -> pd.DataFrame:
     """Returns the ID, the probability of a repeat purchase and the decision for every row of `df`.
 
-    `df` holds raw purchases (no target needed, no row is ever dropped). The earlier purchases of each
-    customer come only from `history`, the table saved from the training data, never from other rows of `df`.
+    Raw purchases are prepared without historical reconstruction; no row is dropped.
     """
-    repaired = clean_data(df, history, config.get("cleaning"))
+    repaired = prepare_transaction_features(df)
     clean = clean_dataset(repaired, config["diagnostics"], config["data"])
     clean = enrich_with_customers(clean,customers_path=config["data"].get("customers_path"),date_col=config["data"]["date_column"],)
     X, _, _ = split_features_target(clean, config["data"], config["preprocessing"].get("mnar_indicator_sources", []))
@@ -43,12 +42,11 @@ if __name__ == "__main__":
         config = yaml.safe_load(f)
 
     pipeline, saved_threshold, meta = load_model_artifact(config["output"]["model_path"])
-    history = joblib.load(config["output"]["history_path"])
 
     threshold = args.threshold if args.threshold is not None else saved_threshold
     source = "CLI override" if args.threshold is not None else f"saved artifact (run={meta.get('run', 'legacy')})"
 
-    predictions = predict(load_data(args.input), pipeline, history, config, threshold)
+    predictions = predict(load_data(args.input), pipeline, config, threshold)
     predictions.to_csv(args.output, index=False)
     if args.submission:
         predictions[["ID", "repeat_purchase_90d"]].to_csv(args.submission, index=False)
