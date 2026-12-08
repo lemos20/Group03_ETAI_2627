@@ -70,7 +70,7 @@ def _require_columns(df: pd.DataFrame) -> None:
     if missing:
         raise ValueError(f"Columns missing from the input data: {missing}")
 
-def _exact_prior_max(n: np.ndarray, total: np.ndarray, minimum: np.ndarray, std: np.ndarray, tol: float = 0.01) -> np.ndarray:
+def _exact_prior_max(n: np.ndarray, total: np.ndarray, minimum: np.ndarray, std: np.ndarray) -> np.ndarray:
     """Maximum prior purchase that the row alone determines (NaN when it does not).
 
     With the purchase amounts as unknowns, the total, the minimum and the sample
@@ -87,15 +87,8 @@ def _exact_prior_max(n: np.ndarray, total: np.ndarray, minimum: np.ndarray, std:
     three = (n == 3) & ~np.isnan(minimum) & ~np.isnan(std)
     s1 = total[three] - minimum[three]                                              # b + c
     q = 2 * std[three] ** 2 + 3 * (total[three] / 3) ** 2 - minimum[three] ** 2     # b^2 + c^2
-    disc = 2 * q - s1 ** 2
-    valid = (disc >= -1e-10 * np.maximum(1, np.maximum(abs(2 * q), abs(s1 ** 2)))) & (std[three] >= 0)
-    out[three] = np.where(valid, (s1 + np.sqrt(np.maximum(disc, 0))) / 2, np.nan)
-    return _plausible_max(out, total, minimum, tol)
-
-
-def _plausible_max(value, total, minimum, tol):
-    valid = np.isfinite(value) & np.isfinite(total) & (value >= 0) & (value <= total + tol) & (np.isnan(minimum) | (value >= minimum - tol))
-    return np.where(valid, value, np.nan)
+    out[three] = (s1 + np.sqrt(np.maximum(2 * q - s1 ** 2, 0))) / 2
+    return out
 
 def build_history(df: pd.DataFrame, cfg: dict | None = None) -> pd.DataFrame:
     """Build the lookup table of past purchases from the (training) data.
@@ -114,17 +107,13 @@ def build_history(df: pd.DataFrame, cfg: dict | None = None) -> pd.DataFrame:
     observed = h["prior_max_purchase_value"].mask(
         h["prior_max_purchase_value"] > h["prior_total_spend"] + s["tolerance"]).to_numpy(dtype=float)
     exact = _exact_prior_max(n, total, h["prior_min_purchase_value"].to_numpy(dtype=float),
-                             h["prior_std_purchase_value"].to_numpy(dtype=float), s["tolerance"])
+                             h["prior_std_purchase_value"].to_numpy(dtype=float))
 
     g = h.groupby("customer_id")
     prev_n = g["prior_purchase_count"].shift(1).to_numpy(dtype=float)
     prev_total = g["prior_total_spend"].shift(1).to_numpy(dtype=float)
     prev_paid = g["Total a Pagar"].shift(1).to_numpy(dtype=float)
-    prev_date = g[DATE_COL].shift(1)
-    ambiguous = h.duplicated(["customer_id", DATE_COL], keep=False)
-    prev_ambiguous = ambiguous.groupby(h["customer_id"]).shift(1).fillna(True)
-    chained = (n == prev_n + 1) & np.isclose(total, prev_total + prev_paid, atol=s["chain_tolerance"], rtol=0) & (h[DATE_COL] > prev_date).to_numpy() & ~prev_ambiguous.to_numpy(dtype=bool)
-    minimum = h["prior_min_purchase_value"].to_numpy(dtype=float)
+    chained = (n == prev_n + 1) & np.isclose(total, prev_total + prev_paid, atol=s["chain_tolerance"])
 
     trusted = np.full(len(h), np.nan)
     for i in range(len(h)):                      # sequential: each value feeds the next occasion
@@ -133,7 +122,7 @@ def build_history(df: pd.DataFrame, cfg: dict | None = None) -> pd.DataFrame:
             v = max(trusted[i - 1], prev_paid[i])
         if np.isnan(v):
             v = observed[i]
-        trusted[i] = _plausible_max(v, total[i], minimum[i], s["tolerance"])
+        trusted[i] = v
 
     h["prior_max_clean"] = trusted
     return h[HISTORY_COLUMNS]
@@ -152,16 +141,10 @@ def _add_types_and_flags(out: pd.DataFrame, report: dict) -> None:
     out["Custo"] = out["Custo"].mask(out["custo_zero"])
     report["custo_set_to_nan"] = int(out["custo_zero"].sum())
 
-def prepare_transaction_features(df: pd.DataFrame, cfg: dict | None = None) -> pd.DataFrame:
+def prepare_transaction_features(df: pd.DataFrame) -> pd.DataFrame:
     """Apply row-local types, cost cleaning and flags without purchase history."""
     out = df.copy()
-    s = _settings(cfg)
-    report = {}
-    _add_types_and_flags(out, report)
-    _fix_invalid_history(out, s["tolerance"], report)
-    _recover_history_values(out, None, report, s)
-    annual = out["spend_365d"]
-    out["spend_365d"] = annual.mask((annual == s["placeholder_value"]) | (annual < 0) | (annual > out["prior_total_spend"] + s["tolerance"]))
+    _add_types_and_flags(out, {})
     return out
 
 
@@ -179,7 +162,7 @@ def _fix_invalid_history(out: pd.DataFrame, tol: float, report: dict) -> None:
     report["prior_max_above_total_to_nan"] = int(invalid["prior_max_purchase_value"].sum())
 
 
-def _recover_history_values(out: pd.DataFrame, prev: pd.DataFrame | None, report: dict, s: dict) -> None:
+def _recover_history_values(out: pd.DataFrame, prev: pd.DataFrame, report: dict) -> None:
     """Recompute the history values that are missing although the customer has history."""
     n = out["prior_purchase_count"]
     tenure = out["customer_tenure_days"]
@@ -188,8 +171,7 @@ def _recover_history_values(out: pd.DataFrame, prev: pd.DataFrame | None, report
     # days_since_previous_purchase: M1 and M2 use only the row, M3 needs the previous occasion.
     m1 = tenure.where(n == 1)                                                                  # one prior purchase
     m2 = (tenure - out["prior_mean_gap_days"] * (n - 1)).where(n > 1)                          # gaps add up to tenure - days_since
-    m3 = (prev["gap_days"].where(prev["chained"]) if prev is not None else pd.Series(np.nan, index=out.index))                                               # date - previous date
-    m1, m2, m3 = (v.where(np.isfinite(v) & (v >= 0) & (v <= tenure)) for v in (m1, m2, m3))
+    m3 = prev["gap_days"].where(prev["chained"])                                               # date - previous date
     days_since_new = m1.fillna(m2).fillna(m3)
     missing_ds = unexpected["days_since_previous_purchase"]
     days_since = out["days_since_previous_purchase"].fillna(days_since_new)
@@ -197,7 +179,6 @@ def _recover_history_values(out: pd.DataFrame, prev: pd.DataFrame | None, report
 
     # prior_mean_gap_days: the same identity solved for the mean gap.
     mean_gap_new = ((tenure - days_since) / (n - 1)).where(n > 1)
-    mean_gap_new = mean_gap_new.where(np.isfinite(mean_gap_new) & (mean_gap_new >= 0))
     missing_mg = unexpected["prior_mean_gap_days"]
     out.loc[missing_mg, "prior_mean_gap_days"] = mean_gap_new[missing_mg]
 
@@ -205,23 +186,20 @@ def _recover_history_values(out: pd.DataFrame, prev: pd.DataFrame | None, report
     observed = out["prior_max_purchase_value"].to_numpy(dtype=float)
     exact = _exact_prior_max(n.to_numpy(dtype=float), out["prior_total_spend"].to_numpy(dtype=float),
                              out["prior_min_purchase_value"].to_numpy(dtype=float),
-                             out["prior_std_purchase_value"].to_numpy(dtype=float), s["tolerance"])
-    candidate = exact
-    if prev is not None:
-        prev_max = prev["prev_max"].to_numpy(dtype=float)
-        use_chain = np.isnan(exact) & prev["chained"].to_numpy(dtype=bool) & ~np.isnan(prev_max)
-        candidate = np.where(use_chain, np.maximum(prev_max, prev["prev_paid"].to_numpy(dtype=float)), exact)
-    candidate = _plausible_max(candidate, out["prior_total_spend"].to_numpy(dtype=float), out["prior_min_purchase_value"].to_numpy(dtype=float), s["tolerance"])
+                             out["prior_std_purchase_value"].to_numpy(dtype=float))
+    prev_max = prev["prev_max"].to_numpy(dtype=float)
+    use_chain = np.isnan(exact) & prev["chained"].to_numpy(dtype=bool) & ~np.isnan(prev_max)
+    candidate = np.where(use_chain, np.maximum(prev_max, prev["prev_paid"].to_numpy(dtype=float)), exact)
     reliable = ~np.isnan(candidate)                                 # exact or from the previous occasion
     max_new = np.where(reliable, candidate, observed)
 
     missing_mx = unexpected["prior_max_purchase_value"].to_numpy()
-    hidden = ~np.isnan(observed) & reliable & ~np.isclose(max_new, observed, atol=s["chain_tolerance"], rtol=0)   # inflated, but below the total
+    hidden = ~np.isnan(observed) & reliable & ~np.isclose(max_new, observed, atol=0.05)   # inflated, but below the total
     replace = missing_mx | hidden
     out.loc[replace, "prior_max_purchase_value"] = max_new[replace]
 
-    report.update({"days_since_recovered": int((missing_ds & days_since_new.notna()).sum()), "mean_gap_recovered": int((missing_mg & mean_gap_new.notna()).sum()),
-                   "prior_max_recovered": int((missing_mx & reliable).sum()), "prior_max_hidden_inflation": int(hidden.sum())})
+    report.update({"days_since_recovered": int(missing_ds.sum()), "mean_gap_recovered": int(missing_mg.sum()),
+                   "prior_max_recovered": int(missing_mx.sum()), "prior_max_hidden_inflation": int(hidden.sum())})
 
 
 def _clean_spend_365d(out: pd.DataFrame, history: pd.DataFrame, s: dict, report: dict) -> None:
@@ -319,7 +297,7 @@ def clean_data(df: pd.DataFrame, history: pd.DataFrame | None = None, cfg: dict 
     _add_types_and_flags(out, report)
     _fix_invalid_history(out, s["tolerance"], report)
     prev = link_previous_occasion(out, history, s["chain_tolerance"])
-    _recover_history_values(out, prev, report, s)
+    _recover_history_values(out, prev, report)
     _clean_spend_365d(out, history, s, report)
 
     violations = relational_rule_report(out, s["tolerance"])           # sanity check: all rules should hold
