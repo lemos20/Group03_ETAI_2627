@@ -215,6 +215,12 @@ def main():
         ext_path = ext_test_cfg["path"]
         df_ext_raw = load_data(ext_path)
         df_ext_clean = clean_dataset(df_ext_raw, config["diagnostics"], config["data"])
+
+        df_ext_clean = enrich_with_customers(
+            df_ext_clean,
+            customers_path=config["data"].get("customers_path"),
+            date_col=config["data"]["date_column"],
+        )
         X_ext, y_ext, extras_ext = split_features_target(df_ext_clean, config["data"], mnar_sources)
         ext_pred = pipeline.predict(X_ext)
 
