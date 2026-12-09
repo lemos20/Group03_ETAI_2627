@@ -21,7 +21,7 @@ from src.customer_enrichment import enrich_with_customers
 from src.data import load_data, drop_empty_rows, build_history, clean_data, prepare_transaction_features
 from src.preprocessing import clean_dataset, drop_duplicate_rows, split_features_target, split_dev_test, build_cv
 from src.model import build_pipeline
-from src.evaluate import cross_validate_pipeline, cv_report, oof_classification_report, fairness_report, build_scorers, corrected_paired_test
+from src.evaluate import cross_validate_pipeline, cv_report, oof_classification_report, fairness_report, build_scorers, corrected_paired_test, evaluate_holdout
 from src.tuning import inner_cv_config, tune_pipeline, nested_cross_validate, tuning_report
 from src.results import save_run, save_scores
 
@@ -192,23 +192,7 @@ def main():
     pipeline.fit(X_dev, y_dev)
 
     if holdout_enabled:
-        holdout_scores = {
-            name: scorer(pipeline, X_test, y_test)
-            for name, scorer in scorers.items()
-        }
-        holdout_proba = pipeline.predict_proba(X_test)[:, 1]
-        holdout_pred = pipeline.predict(X_test)
-        holdout_report = (
-            f"\nInternal temporal holdout ({len(X_test)} rows):\n"
-            + "\n".join(
-                f"  {name:<18s} {score:.4f}"
-                for name, score in holdout_scores.items()
-            )
-            + "\n\n"
-            + oof_classification_report(
-                y_test, holdout_proba, predictions=holdout_pred
-            )
-        )
+        holdout_report = evaluate_holdout(pipeline, X_test, y_test, scorers)
         print(holdout_report)
         report += "\n" + holdout_report + "\n"
 
