@@ -206,13 +206,6 @@ def main():
     selector = pipeline.named_steps.get("select")
     final_votes = selector.min_votes if selector is not None else None
     feature_report = f"Features kept ({len(feature_names)}): " + ", ".join(feature_names)
-    if selector is not None:
-        feature_report += f"\nFinal min_votes: {final_votes}; fallback used: {selector.fallback_used_}"
-        names_before = pipeline[:-2].get_feature_names_out()
-        feature_report += "\nFeature votes (final refit):\n" + "\n".join(
-            f"  {name}: {votes}/3 {'kept' if kept else 'dropped'}"
-            for name, votes, kept in zip(names_before, selector.votes_, selector.get_support())
-        )
     print(feature_report)
     report += "\n\n" + feature_report
     refit = f"Final model: {model_type} refit on all {len(X_dev)} development rows."
@@ -232,6 +225,7 @@ def main():
         )
         df_ext_clean = add_engineered_features(df_ext_clean, date_col=config["data"]["date_column"])
         X_ext, y_ext, extras_ext = split_features_target(df_ext_clean, config["data"], mnar_sources)
+
         ext_pred = pipeline.predict(X_ext)
 
         if y_ext is not None:
