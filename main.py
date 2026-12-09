@@ -55,12 +55,14 @@ def main():
     run = datetime.now().strftime("%Y%m%d_%H%M%S")
     model_type = config["model"]["type"]
 
-    cleaning_config = config.get("cleaning")
     df_raw = load_data(config["data"]["path"])
     df_raw, _ = drop_empty_rows(df_raw)                       # training only: rows with every feature missing
     df_raw = df_raw.reset_index(drop=True)
-    history = build_history(df_raw, cleaning_config)          # earlier purchases of each customer (in memory)
-    df_repaired = clean_data(df_raw, history, cleaning_config)
+    if config["cleaning"]["enabled"]:
+        history = build_history(df_raw)
+        df_repaired = clean_data(df_raw, history)
+    else:
+        df_repaired = prepare_transaction_features(df_raw)
 
     df_clean = clean_dataset(
         df_repaired,
@@ -74,10 +76,10 @@ def main():
     )
 
     df_clean = enrich_with_customers(
-    df_clean,
-    customers_path=config["data"].get("customers_path"),
-    date_col=config["data"]["date_column"],
-)
+        df_clean,
+        join_config=config["customer_join"],
+        date_col=config["data"]["date_column"],
+    )
 
     mnar_sources = config["preprocessing"].get(
         "mnar_indicator_sources", []
@@ -220,7 +222,7 @@ def main():
 
         df_ext_clean = enrich_with_customers(
             df_ext_clean,
-            customers_path=config["data"].get("customers_path"),
+            join_config=config["customer_join"],
             date_col=config["data"]["date_column"],
         )
         df_ext_clean = add_engineered_features(df_ext_clean, date_col=config["data"]["date_column"])
