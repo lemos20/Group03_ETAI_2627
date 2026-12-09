@@ -25,6 +25,9 @@ from sklearn.base import TransformerMixin, BaseEstimator
 from sklearn.ensemble import IsolationForest
 from sklearn.neighbors import LocalOutlierFactor
 
+from src.data import prepare_transaction_features
+from src.customer_enrichment import enrich_with_customers
+
 
 def flag_invalid_values(df: pd.DataFrame, rules: dict) -> pd.DataFrame:
     """
@@ -384,3 +387,19 @@ def add_engineered_features(
     out["purchase_weekday"] = dt.dt.dayofweek
 
     return out
+
+
+def prepare_external_data(df: pd.DataFrame, config: dict):
+    """Prepare external rows without historical reconstruction or row removal."""
+    prepared = prepare_transaction_features(df)
+    clean = clean_dataset(prepared, config["diagnostics"], config["data"])
+    clean = enrich_with_customers(
+        clean,
+        join_config=config["customer_join"],
+        date_col=config["data"]["date_column"],
+    )
+    clean = add_engineered_features(clean, date_col=config["data"]["date_column"])
+    return split_features_target(
+        clean, config["data"],
+        config["preprocessing"].get("mnar_indicator_sources", []),
+    )

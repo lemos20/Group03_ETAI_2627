@@ -19,7 +19,7 @@ import joblib
 
 from src.customer_enrichment import enrich_with_customers
 from src.data import load_data, drop_empty_rows, build_history, clean_data, prepare_transaction_features
-from src.preprocessing import clean_dataset, drop_duplicate_rows, split_features_target, split_dev_test, build_cv, add_engineered_features
+from src.preprocessing import clean_dataset, drop_duplicate_rows, split_features_target, split_dev_test, build_cv, add_engineered_features, prepare_external_data
 from src.model import build_pipeline
 from src.evaluate import cross_validate_pipeline, cv_report, oof_classification_report, fairness_report, build_scorers, corrected_paired_test, evaluate_holdout
 from src.tuning import inner_cv_config, tune_pipeline, nested_cross_validate, tuning_report
@@ -217,16 +217,7 @@ def main():
     if ext_test_cfg.get("enabled", False):
         ext_path = ext_test_cfg["path"]
         df_ext_raw = load_data(ext_path)
-        df_ext_prepared = prepare_transaction_features(df_ext_raw)
-        df_ext_clean = clean_dataset(df_ext_prepared, config["diagnostics"], config["data"])
-
-        df_ext_clean = enrich_with_customers(
-            df_ext_clean,
-            join_config=config["customer_join"],
-            date_col=config["data"]["date_column"],
-        )
-        df_ext_clean = add_engineered_features(df_ext_clean, date_col=config["data"]["date_column"])
-        X_ext, y_ext, extras_ext = split_features_target(df_ext_clean, config["data"], mnar_sources)
+        X_ext, y_ext, extras_ext = prepare_external_data(df_ext_raw, config)
 
         ext_pred = pipeline.predict(X_ext)
 
@@ -292,9 +283,6 @@ def main():
     if cleaning_sections:
         report += "\n\n" + "\n\n".join(cleaning_sections) + "\n"
         
-    path = save_run(config.get("output", {}).get("results_dir", "results"), run, config, report)
-    print(f"\n{refit}\nFull report (per-fold tables, tuning, confusion matrix, fairness): {path}")
-
     folds = [f"fold_{i}" for i in range(1, len(cv) + 1)]
     if len(same) >= 2:
         ratio = sum(len(v) / len(t) for t, v in cv) / len(cv)
@@ -302,6 +290,9 @@ def main():
         print(paired_result)
         report += f"\nCorrected paired test (last two runs):\n{paired_result}\n"
     
+    path = save_run(config.get("output", {}).get("results_dir", "results"), run, config, report)
+    print(f"\n{refit}\nFull report (per-fold tables, tuning, confusion matrix, fairness): {path}")
+
     # The final fitted pipeline: what predict.py loads to predict new data.
     model_path = config.get("output", {}).get("model_path", "models/model.joblib")
     os.makedirs(os.path.dirname(model_path) or ".", exist_ok=True)
