@@ -3,7 +3,7 @@ import argparse
 import pandas as pd
 import yaml
 
-from src.preprocessing import prepare_external_data
+from src.preprocessing import prepare_external_data, build_submission
 from src.data import load_data
 
 def load_model_artifact(model_path: str):
@@ -26,10 +26,9 @@ def predict(df: pd.DataFrame, pipeline, config: dict, threshold: float | None = 
         if not 0 <= threshold <= 1:
             raise ValueError("threshold must be between 0 and 1.")
         prediction = (probability >= threshold).astype(int)
-    id_column = config["diagnostics"]["id_column"]
-    ids = df[id_column] if id_column in df.columns else pd.Series(range(len(df)), index=df.index)
-    return pd.DataFrame({"ID": ids, "probability": probability,
-                         "repeat_purchase_90d": prediction})
+    output = build_submission(df, prediction, config)
+    output.insert(1, "probability", probability)
+    return output
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Predict a CSV with the model saved by main.py.")
@@ -55,5 +54,5 @@ if __name__ == "__main__":
     predictions = predict(load_data(args.input), pipeline, config, args.threshold)
     predictions.to_csv(args.output, index=False)
     if args.submission:
-        predictions[["ID", "repeat_purchase_90d"]].to_csv(args.submission, index=False)
+        predictions[[config["diagnostics"]["id_column"], config["data"]["target"]]].to_csv(args.submission, index=False)
     print(f"{len(predictions)} rows predicted using {decision} -> {args.output}")
