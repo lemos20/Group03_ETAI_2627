@@ -17,8 +17,9 @@ import sys
 import os
 import joblib
 
-from src.data import load_data
-from src.preprocessing import clean_dataset, drop_duplicate_rows, split_features_target, split_dev_test, build_cv
+from src.customer_enrichment import enrich_with_customers
+from src.data import load_data, drop_empty_rows, build_history, clean_data
+from src.preprocessing import clean_dataset, drop_duplicate_rows, split_features_target, split_dev_test, build_cv, add_engineered_features
 from src.model import build_pipeline
 from src.evaluate import cross_validate_pipeline, cv_report, oof_classification_report, fairness_report, build_scorers, corrected_paired_test
 from src.tuning import inner_cv_config, tune_pipeline, nested_cross_validate, tuning_report
@@ -54,10 +55,15 @@ def main():
     run = datetime.now().strftime("%Y%m%d_%H%M%S")
     model_type = config["model"]["type"]
 
+    cleaning_config = config.get("cleaning")
     df_raw = load_data(config["data"]["path"])
+    df_raw, _ = drop_empty_rows(df_raw)                       # training only: rows with every feature missing
+    df_raw = df_raw.reset_index(drop=True)
+    history = build_history(df_raw, cleaning_config)          # earlier purchases of each customer (saved with the model)
+    df_repaired = clean_data(df_raw, history, cleaning_config)
 
     df_clean = clean_dataset(
-        df_raw,
+        df_repaired,
         config["diagnostics"],
         config["data"]
     )
@@ -67,9 +73,17 @@ def main():
         config["diagnostics"].get("id_column")
     )
 
+    df_clean = enrich_with_customers(
+    df_clean,
+    customers_path=config["data"].get("customers_path"),
+    date_col=config["data"]["date_column"],
+)
+
     mnar_sources = config["preprocessing"].get(
         "mnar_indicator_sources", []
     )
+
+    df_clean = add_engineered_features(df_clean, date_col=config["data"]["date_column"])
 
     X, y, extras = split_features_target(
         df_clean,
@@ -195,8 +209,16 @@ def main():
     if ext_test_cfg.get("enabled", False):
         ext_path = ext_test_cfg["path"]
         df_ext_raw = load_data(ext_path)
-        df_ext_clean = clean_dataset(df_ext_raw, config["diagnostics"], config["data"])
+        df_ext_repaired = clean_data(df_ext_raw, history, cleaning_config)
+        df_ext_clean = clean_dataset(df_ext_repaired, config["diagnostics"], config["data"])
+        df_ext_clean = enrich_with_customers(
+            df_ext_clean,
+            customers_path=config["data"].get("customers_path"),
+            date_col=config["data"]["date_column"],
+        )
+        df_ext_clean = add_engineered_features(df_ext_clean, date_col=config["data"]["date_column"])
         X_ext, y_ext, extras_ext = split_features_target(df_ext_clean, config["data"], mnar_sources)
+
         ext_pred = pipeline.predict(X_ext)
 
         if y_ext is not None:
@@ -244,19 +266,51 @@ def main():
     report += f"\nScoreboard:\n{board}\n"
 
     shutil.rmtree(cache_dir, ignore_errors=True)
+
+    cleaning_sections = []
+    cleaning_report = df_repaired.attrs.get("cleaning_report")
+    if cleaning_report is not None:
+        cleaning_sections.append(f"Cleaning report summary: {cleaning_report}")
+
+    changes_df = df_repaired.attrs.get("audit_changes")
+    if changes_df is not None and not changes_df.empty:
+        cleaning_sections.append("Cleaning cell audit:\n" + changes_df.to_string())
+
+    breakdown_df = df_repaired.attrs.get("missing_breakdown")
+    if breakdown_df is not None and not breakdown_df.empty:
+        cleaning_sections.append("History missing breakdown:\n" + breakdown_df.to_string())
+
+    if cleaning_sections:
+        report += "\n\n" + "\n\n".join(cleaning_sections) + "\n"
+        
     path = save_run(config.get("output", {}).get("results_dir", "results"), run, config, report)
     print(f"\n{refit}\nFull report (per-fold tables, tuning, confusion matrix, fairness): {path}")
 
     folds = [f"fold_{i}" for i in range(1, len(cv) + 1)]
     if len(same) >= 2:
         ratio = sum(len(v) / len(t) for t, v in cv) / len(cv)
-        print(corrected_paired_test(same.iloc[-2][folds], same.iloc[-1][folds], test_train_ratio=ratio))
+        paired_result = corrected_paired_test(same.iloc[-2][folds], same.iloc[-1][folds], test_train_ratio=ratio)
+        print(paired_result)
+        report += f"\nCorrected paired test (last two runs):\n{paired_result}\n"
     
     # The final fitted pipeline: what predict.py loads to predict new data.
     model_path = config.get("output", {}).get("model_path", "models/model.joblib")
     os.makedirs(os.path.dirname(model_path) or ".", exist_ok=True)
     pipeline.set_params(memory=None)                # the cache folder was deleted; the saved model doesn't need it
-    joblib.dump(pipeline, model_path)
+    artifact = {
+        "pipeline": pipeline,
+        "decision_threshold": float(final_threshold) if final_threshold is not None else 0.5,
+        "run": run,
+        "model_type": model_type,
+        "selection_metric": selection_metric,
+        "cv_mean": float(final_scores["validation"].mean()),
+    }
+    joblib.dump(artifact, model_path)
+
+    # The purchase history of the training data: predict.py needs it to clean new purchases.
+    history_path = config.get("output", {}).get("history_path", "models/history.joblib")
+    os.makedirs(os.path.dirname(history_path) or ".", exist_ok=True)
+    joblib.dump(history, history_path)
 
 
 if __name__ == "__main__":

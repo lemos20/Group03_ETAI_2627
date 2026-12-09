@@ -344,3 +344,42 @@ def build_cv(X, y, extras, config, labels_known_by=None):
         splits.append((train_idx, val_idx))
 
     return splits
+
+
+def add_engineered_features(df: pd.DataFrame, date_col: str = "purchase_date") -> pd.DataFrame:
+    out = df.copy()
+
+    # Recency Ratio: days since previous purchase / prior mean gap days
+    if {"days_since_previous_purchase", "prior_mean_gap_days"}.issubset(out.columns):
+        denom_gap = out["prior_mean_gap_days"].where(out["prior_mean_gap_days"] > 0)
+        out["recency_ratio"] = out["days_since_previous_purchase"] / denom_gap
+
+    # Spend previous 90d and purchase count previous 90d, with non-negative constraint
+    if {"spend_180d", "spend_90d"}.issubset(out.columns):
+        out["spend_previous_90d"] = out["spend_180d"] - out["spend_90d"]
+        mask_sp = out["spend_previous_90d"].notna()
+        out.loc[mask_sp, "spend_previous_90d"] = np.maximum(out.loc[mask_sp, "spend_previous_90d"], 0.0)
+
+    if {"purchase_count_180d", "purchase_count_90d"}.issubset(out.columns):
+        out["purchase_count_previous_90d"] = out["purchase_count_180d"] - out["purchase_count_90d"]
+        mask_pc = out["purchase_count_previous_90d"].notna()
+        out.loc[mask_pc, "purchase_count_previous_90d"] = np.maximum(out.loc[mask_pc, "purchase_count_previous_90d"], 0.0)
+
+    # Trends
+    if {"spend_90d", "spend_previous_90d"}.issubset(out.columns):
+        out["spend_trend"] = (out["spend_90d"] - out["spend_previous_90d"]) / (
+            out["spend_previous_90d"].abs() + 1.0
+        )
+
+    if {"purchase_count_90d", "purchase_count_previous_90d"}.issubset(out.columns):
+        out["frequency_trend"] = (
+            out["purchase_count_90d"] - out["purchase_count_previous_90d"]
+        ) / (out["purchase_count_previous_90d"].abs() + 1.0)
+
+    # Temporal features: month and weekday of purchase
+    if date_col in out.columns:
+        dt = pd.to_datetime(out[date_col], errors="coerce")
+        out["purchase_month"] = dt.dt.month
+        out["purchase_weekday"] = dt.dt.dayofweek
+
+    return out
