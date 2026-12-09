@@ -3,9 +3,8 @@ import argparse
 import pandas as pd
 import yaml
 
-from src.preprocessing import clean_dataset, split_features_target, add_engineered_features
-from src.data import prepare_transaction_features, load_data
-from src.customer_enrichment import enrich_with_customers
+from src.preprocessing import prepare_external_data
+from src.data import load_data
 
 def load_model_artifact(model_path: str):
     """Load either a packed artifact dict or a raw sklearn pipeline (backward compatible)."""
@@ -19,15 +18,7 @@ def predict(df: pd.DataFrame, pipeline, config: dict, threshold: float = 0.5) ->
 
     Raw purchases are prepared without historical reconstruction; no row is dropped.
     """
-    repaired = prepare_transaction_features(df)
-    clean = clean_dataset(repaired, config["diagnostics"], config["data"])
-    clean = enrich_with_customers(
-        clean,
-        join_config=config["customer_join"],
-        date_col=config["data"]["date_column"],
-    )
-    clean = add_engineered_features(clean, date_col=config["data"]["date_column"])
-    X, _, _ = split_features_target(clean, config["data"], config["preprocessing"].get("mnar_indicator_sources", []))
+    X, _, _ = prepare_external_data(df, config)
     probability = pipeline.predict_proba(X)[:, 1]
     id_column = config["diagnostics"]["id_column"]
     ids = df[id_column] if id_column in df.columns else pd.Series(range(len(df)), index=df.index)
