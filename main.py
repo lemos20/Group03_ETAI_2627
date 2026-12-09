@@ -292,9 +292,6 @@ def main():
     if cleaning_sections:
         report += "\n\n" + "\n\n".join(cleaning_sections) + "\n"
         
-    path = save_run(config.get("output", {}).get("results_dir", "results"), run, config, report)
-    print(f"\n{refit}\nFull report (per-fold tables, tuning, confusion matrix, fairness): {path}")
-
     folds = [f"fold_{i}" for i in range(1, len(cv) + 1)]
     if len(same) >= 2:
         ratio = sum(len(v) / len(t) for t, v in cv) / len(cv)
@@ -302,6 +299,9 @@ def main():
         print(paired_result)
         report += f"\nCorrected paired test (last two runs):\n{paired_result}\n"
     
+    path = save_run(config.get("output", {}).get("results_dir", "results"), run, config, report)
+    print(f"\n{refit}\nFull report (per-fold tables, tuning, confusion matrix, fairness): {path}")
+
     # The final fitted pipeline: what predict.py loads to predict new data.
     model_path = config.get("output", {}).get("model_path", "models/model.joblib")
     os.makedirs(os.path.dirname(model_path) or ".", exist_ok=True)
