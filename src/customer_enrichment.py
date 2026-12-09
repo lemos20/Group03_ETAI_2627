@@ -1,34 +1,23 @@
 import numpy as np
 import pandas as pd
 
-CLIENT_USECOLS = [
-    "customer_id",
-    "country_or_region",
-    "commercial_region",
-    "municipality",
-    "customer_since_year",
-    "company_name",
-]
-
-
 def enrich_with_customers(
     df: pd.DataFrame,
-    customers_path: str | None = None,
-    date_col: str = "purchase_date",
+    join_config: dict,
+    date_col: str,
 ) -> pd.DataFrame:
     """Left-join selected customer attributes onto transaction rows without leaking future info."""
-    if not customers_path:
+    if not join_config["enabled"]:
         return df
 
-    clients = pd.read_csv(customers_path, usecols=lambda c: c in CLIENT_USECOLS)
-    if "customer_id" not in clients.columns or "customer_id" not in df.columns:
-        return df
-
-    clients = clients.drop_duplicates(subset=["customer_id"], keep="first").copy()
+    key = join_config["key"]
+    columns = list(dict.fromkeys([key, *join_config["columns"]]))
+    clients = pd.read_csv(join_config["path"], usecols=columns)
+    clients = clients.drop_duplicates(subset=[key], keep="first").copy()
 
     out = df.copy()
     before_len = len(out)
-    out = out.merge(clients, on="customer_id", how="left")
+    out = out.merge(clients, on=key, how="left")
     if len(out) != before_len:
         raise ValueError(f"Merge alterou o número de linhas: {before_len} -> {len(out)}")
 
@@ -43,6 +32,5 @@ def enrich_with_customers(
             np.nan,
             tenure_years,
         )
-        out = out.drop(columns=["customer_since_year"])
 
     return out
