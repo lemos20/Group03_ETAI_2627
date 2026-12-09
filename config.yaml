@@ -3,7 +3,6 @@
 
 data:
   path: "data/raw/train.csv"
-  customers_path: "data/raw/clientes.csv"
   target: "repeat_purchase_90d"
   sensitive_attr: []          # excluded from model features, used only to audit fairness
   drop_columns: ["ID", "customer_id", "purchase_date", "spend_next_90d"]
@@ -37,10 +36,25 @@ diagnostics:
   redundant_columns: []
 
 cleaning:
-  tolerance: 0.01
-  chain_tolerance: 0.05
-  placeholder_value: 1000000000   # artificial sentinel found in spend_365d
-  annual_window_days: 365
+  enabled: true
+
+customer_join:
+  enabled: true
+  path: "data/raw/clientes.csv"
+  key: "customer_id"
+  columns:
+    - "country_or_region"
+    - "commercial_region"
+    - "island"
+    - "municipality"
+    - "city"
+    - "postal_area"
+    - "postal_code"
+    - "street"
+    - "address"
+    - "customer_type"
+    - "company_name"
+    - "customer_since_year"
 
 preprocessing:
   encoder: "onehot"      # winner of the 4x4 empirical grid (onehot/ordinal/count/target x none/standard/minmax/robust),
