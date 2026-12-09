@@ -48,8 +48,8 @@ preprocessing:
   imputation:
     numeric_strategy: "knn"
     categorical_strategy: "most_frequent"
-  numeric_features: ["Total a Pagar", "Total Bruto", "Total Liquido", "Total Imp_", "Total Portes","Total Desc_ Global","Total Desc_ Linha","Custo","N_ Detalhes","invoice_count_current_purchase","days_since_previous_purchase","customer_tenure_days","prior_purchase_count","prior_total_spend","prior_mean_purchase_value","prior_std_purchase_value","prior_min_purchase_value","prior_max_purchase_value","prior_mean_gap_days","prior_std_gap_days","purchase_count_30d","spend_30d","purchase_count_90d","spend_90d","purchase_count_180d","spend_180d","purchase_count_365d","spend_365d"]
-  categorical_features: ["payment_type", "salesperson", "commercial_zone", "transport_method", "warehouse", "document_series", commercial_region, "company_name"]
+  numeric_features: ["Total a Pagar", "Total Bruto", "Total Liquido", "Total Imp_", "Total Portes","Total Desc_ Global","Total Desc_ Linha","Custo","N_ Detalhes","invoice_count_current_purchase","days_since_previous_purchase","customer_tenure_days","prior_purchase_count","prior_total_spend","prior_mean_purchase_value","prior_std_purchase_value","prior_min_purchase_value","prior_max_purchase_value","prior_mean_gap_days","prior_std_gap_days","purchase_count_30d","spend_30d","purchase_count_90d","spend_90d","purchase_count_180d","spend_180d","purchase_count_365d","spend_365d", "recency_ratio", "spend_previous_90d", "purchase_count_previous_90d", "spend_trend", "frequency_trend"]
+  categorical_features: ["payment_type", "salesperson", "commercial_zone", "transport_method", "warehouse", "document_series", commercial_region, "company_name", "purchase_month", "purchase_weekday"]
 
 # Select the model here. Edit only its own params in models below.
 model:
@@ -266,7 +266,7 @@ anomaly_config:
     "random_state": 42            # isolation_forest
 
 testing:
-  enabled: false
+  enabled: true
   path: "data/raw/test.csv"
   predictions_output: "results/submission.csv"
 
