@@ -165,11 +165,12 @@ def main():
             search_space.update(selection_config.get("search_space") or {})
         n_trials = tuning_config["n_trials"]
         tuning_seed = tuning_config["random_state"]
+        tuning_n_jobs = tuning_config.get("n_jobs", 1)
         optuna.logging.set_verbosity(optuna.logging.WARNING)
 
         # Honest estimate on the same outer folds; its out-of-fold probabilities feed the reports.
         print(f"\nTuning ({n_trials} trials, nested CV) ... this takes a while", flush=True)
-        final_scores, oof_proba, oof_pred = nested_cross_validate(pipeline,X_dev,y_dev,extras_dev,cv,config,scorers,selection_metric,search_space,n_trials,tuning_seed,n_jobs=n_jobs, return_predictions=True)
+        final_scores, oof_proba, oof_pred = nested_cross_validate(pipeline,X_dev,y_dev,extras_dev,cv,config,scorers,selection_metric,search_space,n_trials,tuning_seed,n_jobs=tuning_n_jobs, return_predictions=True)
         print(f"  {selection_metric}: {final_scores['validation'].mean():.3f} ± "
               f"{final_scores['validation'].std(ddof=1):.3f}   (honest estimate of the tuned model)")
         report += "\n\n" + cv_report(final_scores, metrics, selection_metric,
@@ -180,7 +181,7 @@ def main():
 
         # The hyperparameters that are kept: the same procedure, once, on all development rows.
         pipeline, study = tune_pipeline(pipeline, X_dev, y_dev, inner_cv, scorers[selection_metric],
-                                        search_space, n_trials, tuning_seed, n_jobs=n_jobs)
+                                        search_space, n_trials, tuning_seed, n_jobs=tuning_n_jobs)
         print("  Chosen hyperparameters:")
         for name, value in study.best_params.items():
             print(f"    {name.replace('model__', ''):<20s} {value:.4g}" if isinstance(value, float)
