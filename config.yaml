@@ -80,6 +80,9 @@ preprocessing:
     - "years_since_customer_start"
     - "custo_zero"
     - "custo_superior_liquido"
+    - "recency_ratio"
+    - "spend_trend"
+    - "frequency_trend"
   categorical_features:
     - "payment_type"
     - "salesperson"
@@ -92,6 +95,8 @@ preprocessing:
     - "commercial_region"
     - "municipality"
     - "company_name"
+    - "purchase_month"
+    - "purchase_weekday"
 
 # Select the model here. Edit only its own params in models below.
 model:
