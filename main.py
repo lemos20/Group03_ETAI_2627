@@ -19,7 +19,7 @@ import joblib
 
 from src.customer_enrichment import enrich_with_customers
 from src.data import load_data, drop_empty_rows, build_history, clean_data, prepare_transaction_features
-from src.preprocessing import clean_dataset, drop_duplicate_rows, split_features_target, split_dev_test, build_cv, add_engineered_features, prepare_external_data
+from src.preprocessing import clean_dataset, drop_duplicate_rows, split_features_target, split_dev_test, build_cv, add_engineered_features, prepare_external_data, build_submission
 from src.model import build_pipeline
 from src.evaluate import cross_validate_pipeline, cv_report, oof_classification_report, fairness_report, build_scorers, corrected_paired_test, evaluate_holdout
 from src.tuning import inner_cv_config, tune_pipeline, nested_cross_validate, tuning_report
@@ -165,11 +165,12 @@ def main():
             search_space.update(selection_config.get("search_space") or {})
         n_trials = tuning_config["n_trials"]
         tuning_seed = tuning_config["random_state"]
+        tuning_n_jobs = tuning_config.get("n_jobs", 1)
         optuna.logging.set_verbosity(optuna.logging.WARNING)
 
         # Honest estimate on the same outer folds; its out-of-fold probabilities feed the reports.
         print(f"\nTuning ({n_trials} trials, nested CV) ... this takes a while", flush=True)
-        final_scores, oof_proba, oof_pred = nested_cross_validate(pipeline,X_dev,y_dev,extras_dev,cv,config,scorers,selection_metric,search_space,n_trials,tuning_seed,n_jobs=n_jobs, return_predictions=True)
+        final_scores, oof_proba, oof_pred = nested_cross_validate(pipeline,X_dev,y_dev,extras_dev,cv,config,scorers,selection_metric,search_space,n_trials,tuning_seed,n_jobs=tuning_n_jobs, return_predictions=True)
         print(f"  {selection_metric}: {final_scores['validation'].mean():.3f} ± "
               f"{final_scores['validation'].std(ddof=1):.3f}   (honest estimate of the tuned model)")
         report += "\n\n" + cv_report(final_scores, metrics, selection_metric,
@@ -180,7 +181,7 @@ def main():
 
         # The hyperparameters that are kept: the same procedure, once, on all development rows.
         pipeline, study = tune_pipeline(pipeline, X_dev, y_dev, inner_cv, scorers[selection_metric],
-                                        search_space, n_trials, tuning_seed, n_jobs=n_jobs)
+                                        search_space, n_trials, tuning_seed, n_jobs=tuning_n_jobs)
         print("  Chosen hyperparameters:")
         for name, value in study.best_params.items():
             print(f"    {name.replace('model__', ''):<20s} {value:.4g}" if isinstance(value, float)
@@ -236,10 +237,7 @@ def main():
         else:
             out_path = ext_test_cfg.get("predictions_output", f"results/test_predictions_{run}.csv")
             os.makedirs(os.path.dirname(out_path) or ".", exist_ok=True)
-            pd.DataFrame({
-                config["diagnostics"]["id_column"]: df_ext_raw[config["diagnostics"]["id_column"]],
-                config["data"]["target"]: ext_pred,
-            }).to_csv(out_path, index=False)
+            build_submission(df_ext_raw, ext_pred, config).to_csv(out_path, index=False)
             msg = f"\nExternal test ({ext_path}): predictions saved to {out_path}\n"
             print(msg)
             report += msg
