@@ -19,7 +19,7 @@ import joblib
 
 from src.customer_enrichment import enrich_with_customers
 from src.data import load_data, drop_empty_rows, build_history, clean_data, prepare_transaction_features
-from src.preprocessing import clean_dataset, drop_duplicate_rows, split_features_target, split_dev_test, build_cv
+from src.preprocessing import clean_dataset, drop_duplicate_rows, split_features_target, split_dev_test, build_cv, add_engineered_features
 from src.model import build_pipeline
 from src.evaluate import cross_validate_pipeline, cv_report, oof_classification_report, fairness_report, build_scorers, corrected_paired_test, evaluate_holdout
 from src.tuning import inner_cv_config, tune_pipeline, nested_cross_validate, tuning_report
@@ -82,6 +82,8 @@ def main():
     mnar_sources = config["preprocessing"].get(
         "mnar_indicator_sources", []
     )
+
+    df_clean = add_engineered_features(df_clean, date_col=config["data"]["date_column"])
 
     X, y, extras = split_features_target(
         df_clean,
@@ -228,6 +230,7 @@ def main():
             customers_path=config["data"].get("customers_path"),
             date_col=config["data"]["date_column"],
         )
+        df_ext_clean = add_engineered_features(df_ext_clean, date_col=config["data"]["date_column"])
         X_ext, y_ext, extras_ext = split_features_target(df_ext_clean, config["data"], mnar_sources)
         ext_pred = pipeline.predict(X_ext)
 
