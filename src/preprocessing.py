@@ -270,6 +270,11 @@ def split_dev_test(X, y, extras, config):
     dev_idx = dates.index[dates <= last_dev_day]
     test_idx = dates.index[(dates >= test_start) & (dates < test_end)]
 
+    cutoff = pd.Timestamp(config["data"]["final_training_cutoff"]).normalize()
+    horizon = pd.Timedelta(days=config["data"]["prediction_horizon_days"])
+    if (dates.loc[test_idx] + horizon >= cutoff).any():
+        raise ValueError("Holdout contains immature target labels.")
+
     if len(dev_idx) == 0 or len(test_idx) == 0:
         raise ValueError("Empty temporal holdout.")
 
