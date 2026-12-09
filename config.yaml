@@ -19,10 +19,10 @@ test_set:
 
 cv:
   method: "expanding_window"  # sliding_window | expanding_window
-  n_splits: 18
+  n_splits: 6
   train_size: 2500  # Purchase rows per outer fold (sliding_window only)
   gap_days: 90
-  validation_days: 30
+  validation_days: 90
   n_jobs: -1
   metrics: ["roc_auc", "f1", "precision", "recall", "accuracy"] # Metrics calculated
   selection_metric: "f1"
@@ -45,14 +45,7 @@ customer_join:
   columns:
     - "country_or_region"
     - "commercial_region"
-    - "island"
     - "municipality"
-    - "city"
-    - "postal_area"
-    - "postal_code"
-    - "street"
-    - "address"
-    - "customer_type"
     - "company_name"
     - "customer_since_year"
 
@@ -274,7 +267,7 @@ feature_selection:
     select__min_votes: {type: int, low: 1, high: 3}
 
 anomaly_config:
-    "method": "lof"    # none | isolation_forest | lof
+    "method": "isolation_forest"    # none | isolation_forest | lof
     "n_neighbors": 20             # lof: larger than the largest group of identical rows
     "random_state": 42            # isolation_forest
 
