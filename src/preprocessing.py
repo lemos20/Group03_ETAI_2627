@@ -344,3 +344,43 @@ def build_cv(X, y, extras, config, labels_known_by=None):
         splits.append((train_idx, val_idx))
 
     return splits
+
+
+def add_engineered_features(
+    df: pd.DataFrame,
+    date_col: str = "purchase_date",
+) -> pd.DataFrame:
+    out = df.copy()
+
+    # Recency relative to the customer's usual purchase interval
+    denom_gap = out["prior_mean_gap_days"].where(
+        out["prior_mean_gap_days"] > 0
+    )
+    out["recency_ratio"] = (
+        out["days_since_previous_purchase"] / denom_gap
+    )
+
+    # Spending trend between consecutive 90-day periods
+    previous_spend = (
+        out["spend_180d"] - out["spend_90d"]
+    ).clip(lower=0)
+    out["spend_trend"] = (
+        (out["spend_90d"] - previous_spend)
+        / (previous_spend.abs() + 1.0)
+    )
+
+    # Purchase frequency trend
+    previous_count = (
+        out["purchase_count_180d"] - out["purchase_count_90d"]
+    ).clip(lower=0)
+    out["frequency_trend"] = (
+        (out["purchase_count_90d"] - previous_count)
+        / (previous_count.abs() + 1.0)
+    )
+
+    # Temporal features
+    dt = pd.to_datetime(out[date_col], errors="coerce")
+    out["purchase_month"] = dt.dt.month
+    out["purchase_weekday"] = dt.dt.dayofweek
+
+    return out
