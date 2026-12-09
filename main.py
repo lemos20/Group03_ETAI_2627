@@ -123,7 +123,7 @@ def main():
     anomaly_method = anomaly_config.get("method", "none")
     print(f"Model: {model_type}   |   selection metric: {selection_metric}   |   "f"{cv_config['n_splits']}-fold CV")
     print(f"Data: {len(X_dev)} development rows | "
-          + (f"{len(X_test)} holdout rows locked away (not used)" if holdout_enabled
+          + (f"{len(X_test)} holdout rows reserved for final evaluation" if holdout_enabled
              else "no internal holdout"))
     print(f"Feature selection: {'enabled' if selection_enabled else 'disabled'}   "
           f"min_votes={selection_config.get('min_votes', 2)}   "
@@ -190,6 +190,28 @@ def main():
     report += "\n" + fairness_report(y_dev, oof_proba, extras_dev, sensitive_attr=config["data"]["sensitive_attr"], predictions=oof_pred)
 
     pipeline.fit(X_dev, y_dev)
+
+    if holdout_enabled:
+        holdout_scores = {
+            name: scorer(pipeline, X_test, y_test)
+            for name, scorer in scorers.items()
+        }
+        holdout_proba = pipeline.predict_proba(X_test)[:, 1]
+        holdout_pred = pipeline.predict(X_test)
+        holdout_report = (
+            f"\nInternal temporal holdout ({len(X_test)} rows):\n"
+            + "\n".join(
+                f"  {name:<18s} {score:.4f}"
+                for name, score in holdout_scores.items()
+            )
+            + "\n\n"
+            + oof_classification_report(
+                y_test, holdout_proba, predictions=holdout_pred
+            )
+        )
+        print(holdout_report)
+        report += "\n" + holdout_report + "\n"
+
     final_threshold = getattr(pipeline, "decision_threshold", None)
     threshold_report = f"Final decision threshold: {final_threshold if final_threshold is not None else 'native'}"
     print(threshold_report)
