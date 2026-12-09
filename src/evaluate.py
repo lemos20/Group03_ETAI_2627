@@ -137,3 +137,25 @@ def fairness_report(y_true, oof_proba, extras: pd.DataFrame, sensitive_attr: str
             lines.append(f"    {group:<20s} FPR = {fpr:.2f}  (n={len(negatives)})")
         lines.append("")
     return "\n".join(lines)
+
+
+def evaluate_holdout(pipeline, X_test, y_test, scorers: dict) -> str:
+    """Evaluate a fitted model on the reserved temporal holdout."""
+    holdout_scores = {
+        name: scorer(pipeline, X_test, y_test)
+        for name, scorer in scorers.items()
+    }
+    holdout_proba = pipeline.predict_proba(X_test)[:, 1]
+    holdout_pred = pipeline.predict(X_test)
+    holdout_report = (
+        f"\nInternal temporal holdout ({len(X_test)} rows):\n"
+        + "\n".join(
+            f"  {name:<18s} {score:.4f}"
+            for name, score in holdout_scores.items()
+        )
+        + "\n\n"
+        + oof_classification_report(
+            y_test, holdout_proba, predictions=holdout_pred
+        )
+    )
+    return holdout_report
