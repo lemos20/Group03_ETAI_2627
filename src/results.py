@@ -23,7 +23,7 @@ def save_run(results_dir: str, run: str, config: dict, report_text: str) -> str:
     if test_set.get("enabled", True):
         test_line = (
             f"Locked temporal test set: [{test_set['validation_start']}, "
-            f"{test_set['validation_end']})  gap_days={cv['gap_days']}  (not evaluated)"
+            f"{test_set['validation_end']})  gap_days={cv['gap_days']}"
         )
     else:
         test_line = (f"Internal holdout: disabled; final training cutoff: "
