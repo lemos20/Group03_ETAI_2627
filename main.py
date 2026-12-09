@@ -19,7 +19,7 @@ import joblib
 
 from src.customer_enrichment import enrich_with_customers
 from src.data import load_data, drop_empty_rows, build_history, clean_data, prepare_transaction_features
-from src.preprocessing import clean_dataset, drop_duplicate_rows, split_features_target, split_dev_test, build_cv, add_engineered_features, prepare_external_data
+from src.preprocessing import clean_dataset, drop_duplicate_rows, split_features_target, split_dev_test, build_cv, add_engineered_features, prepare_external_data, build_submission
 from src.model import build_pipeline
 from src.evaluate import cross_validate_pipeline, cv_report, oof_classification_report, fairness_report, build_scorers, corrected_paired_test, evaluate_holdout
 from src.tuning import inner_cv_config, tune_pipeline, nested_cross_validate, tuning_report
@@ -237,10 +237,7 @@ def main():
         else:
             out_path = ext_test_cfg.get("predictions_output", f"results/test_predictions_{run}.csv")
             os.makedirs(os.path.dirname(out_path) or ".", exist_ok=True)
-            pd.DataFrame({
-                config["diagnostics"]["id_column"]: df_ext_raw[config["diagnostics"]["id_column"]],
-                config["data"]["target"]: ext_pred,
-            }).to_csv(out_path, index=False)
+            build_submission(df_ext_raw, ext_pred, config).to_csv(out_path, index=False)
             msg = f"\nExternal test ({ext_path}): predictions saved to {out_path}\n"
             print(msg)
             report += msg
