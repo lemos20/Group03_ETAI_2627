@@ -6,8 +6,7 @@ Every rule below was derived and checked in ``notebooks/01_data_cleaning.ipynb``
 The rules use only (a) the row being cleaned and (b) the customer's *earlier*
 purchases found in a ``history`` table built from the training data. They never
 use the targets and never look at other rows of the data being cleaned, so the
-same code works for the training set, for ``test.csv`` and for a single new
-purchase.
+same code can repair rows when an appropriate earlier-purchase history is available.
 """
 import pandas as pd
 import numpy as np
@@ -96,8 +95,7 @@ def build_history(df: pd.DataFrame, cfg: dict | None = None) -> pd.DataFrame:
 
     One row per purchase occasion, with the date, the amount paid, the purchase
     count and total before it, and the *trusted* prior maximum (rebuilt from the
-    history, see ``clean_data``). It is saved with the model and is the only
-    source of information about earlier purchases at prediction time.
+    history, see ``clean_data``). The training workflow uses this table in memory.
     """
     s = _settings(cfg)
     _require_columns(df)
@@ -134,14 +132,21 @@ def _add_types_and_flags(out: pd.DataFrame, report: dict) -> None:
     for col in ["N_ Detalhes", "invoice_count_current_purchase"]:
         out[col] = out[col].astype("Int64")
     out["invoice_grupo"] = np.where(
-        out["invoice_count_current_purchase"].isna(), None,
-        np.where(out["invoice_count_current_purchase"].eq(1).fillna(False), "1", "2+"))
+        out["invoice_count_current_purchase"].isna(), np.nan,
+        np.where(out["invoice_count_current_purchase"].eq(1).fillna(False), "1", "2+").astype(object))
 
     # Flags are built from the ORIGINAL cost: afterwards "Custo == 0" no longer exists.
     out["custo_zero"] = (out["Custo"] == 0) & (out["Total Liquido"] > 0)
     out["custo_superior_liquido"] = out["Custo"] > out["Total Liquido"]
     out["Custo"] = out["Custo"].mask(out["custo_zero"])
     report["custo_set_to_nan"] = int(out["custo_zero"].sum())
+
+def prepare_transaction_features(df: pd.DataFrame) -> pd.DataFrame:
+    """Apply row-local types, cost cleaning and flags without purchase history."""
+    out = df.copy()
+    _add_types_and_flags(out, {})
+    return out
+
 
 def _fix_invalid_history(out: pd.DataFrame, tol: float, report: dict) -> None:
     """Recompute the mean purchase value and turn impossible history values into NaN."""

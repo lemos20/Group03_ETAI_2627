@@ -18,10 +18,10 @@ import os
 import joblib
 
 from src.customer_enrichment import enrich_with_customers
-from src.data import load_data, drop_empty_rows, build_history, clean_data
+from src.data import load_data, drop_empty_rows, build_history, clean_data, prepare_transaction_features
 from src.preprocessing import clean_dataset, drop_duplicate_rows, split_features_target, split_dev_test, build_cv, add_engineered_features
 from src.model import build_pipeline
-from src.evaluate import cross_validate_pipeline, cv_report, oof_classification_report, fairness_report, build_scorers, corrected_paired_test
+from src.evaluate import cross_validate_pipeline, cv_report, oof_classification_report, fairness_report, build_scorers, corrected_paired_test, evaluate_holdout
 from src.tuning import inner_cv_config, tune_pipeline, nested_cross_validate, tuning_report
 from src.results import save_run, save_scores
 
@@ -55,12 +55,14 @@ def main():
     run = datetime.now().strftime("%Y%m%d_%H%M%S")
     model_type = config["model"]["type"]
 
-    cleaning_config = config.get("cleaning")
     df_raw = load_data(config["data"]["path"])
     df_raw, _ = drop_empty_rows(df_raw)                       # training only: rows with every feature missing
     df_raw = df_raw.reset_index(drop=True)
-    history = build_history(df_raw, cleaning_config)          # earlier purchases of each customer (saved with the model)
-    df_repaired = clean_data(df_raw, history, cleaning_config)
+    if config["cleaning"]["enabled"]:
+        history = build_history(df_raw)
+        df_repaired = clean_data(df_raw, history)
+    else:
+        df_repaired = prepare_transaction_features(df_raw)
 
     df_clean = clean_dataset(
         df_repaired,
@@ -74,10 +76,10 @@ def main():
     )
 
     df_clean = enrich_with_customers(
-    df_clean,
-    customers_path=config["data"].get("customers_path"),
-    date_col=config["data"]["date_column"],
-)
+        df_clean,
+        join_config=config["customer_join"],
+        date_col=config["data"]["date_column"],
+    )
 
     mnar_sources = config["preprocessing"].get(
         "mnar_indicator_sources", []
@@ -125,7 +127,7 @@ def main():
     anomaly_method = anomaly_config.get("method", "none")
     print(f"Model: {model_type}   |   selection metric: {selection_metric}   |   "f"{cv_config['n_splits']}-fold CV")
     print(f"Data: {len(X_dev)} development rows | "
-          + (f"{len(X_test)} holdout rows locked away (not used)" if holdout_enabled
+          + (f"{len(X_test)} holdout rows reserved for final evaluation" if holdout_enabled
              else "no internal holdout"))
     print(f"Feature selection: {'enabled' if selection_enabled else 'disabled'}   "
           f"min_votes={selection_config.get('min_votes', 2)}   "
@@ -192,6 +194,12 @@ def main():
     report += "\n" + fairness_report(y_dev, oof_proba, extras_dev, sensitive_attr=config["data"]["sensitive_attr"], predictions=oof_pred)
 
     pipeline.fit(X_dev, y_dev)
+
+    if holdout_enabled:
+        holdout_report = evaluate_holdout(pipeline, X_test, y_test, scorers)
+        print(holdout_report)
+        report += "\n" + holdout_report + "\n"
+
     final_threshold = getattr(pipeline, "decision_threshold", None)
     threshold_report = f"Final decision threshold: {final_threshold if final_threshold is not None else 'native'}"
     print(threshold_report)
@@ -209,11 +217,12 @@ def main():
     if ext_test_cfg.get("enabled", False):
         ext_path = ext_test_cfg["path"]
         df_ext_raw = load_data(ext_path)
-        df_ext_repaired = clean_data(df_ext_raw, history, cleaning_config)
-        df_ext_clean = clean_dataset(df_ext_repaired, config["diagnostics"], config["data"])
+        df_ext_prepared = prepare_transaction_features(df_ext_raw)
+        df_ext_clean = clean_dataset(df_ext_prepared, config["diagnostics"], config["data"])
+
         df_ext_clean = enrich_with_customers(
             df_ext_clean,
-            customers_path=config["data"].get("customers_path"),
+            join_config=config["customer_join"],
             date_col=config["data"]["date_column"],
         )
         df_ext_clean = add_engineered_features(df_ext_clean, date_col=config["data"]["date_column"])
@@ -307,10 +316,6 @@ def main():
     }
     joblib.dump(artifact, model_path)
 
-    # The purchase history of the training data: predict.py needs it to clean new purchases.
-    history_path = config.get("output", {}).get("history_path", "models/history.joblib")
-    os.makedirs(os.path.dirname(history_path) or ".", exist_ok=True)
-    joblib.dump(history, history_path)
 
 
 if __name__ == "__main__":

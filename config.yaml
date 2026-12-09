@@ -3,7 +3,6 @@
 
 data:
   path: "data/raw/train.csv"
-  customers_path: "data/raw/clientes.csv"
   target: "repeat_purchase_90d"
   sensitive_attr: []          # excluded from model features, used only to audit fairness
   drop_columns: ["ID", "customer_id", "purchase_date", "spend_next_90d"]
@@ -37,10 +36,25 @@ diagnostics:
   redundant_columns: []
 
 cleaning:
-  tolerance: 0.01
-  chain_tolerance: 0.05
-  placeholder_value: 1000000000   # artificial sentinel found in spend_365d
-  annual_window_days: 365
+  enabled: true
+
+customer_join:
+  enabled: true
+  path: "data/raw/clientes.csv"
+  key: "customer_id"
+  columns:
+    - "country_or_region"
+    - "commercial_region"
+    - "island"
+    - "municipality"
+    - "city"
+    - "postal_area"
+    - "postal_code"
+    - "street"
+    - "address"
+    - "customer_type"
+    - "company_name"
+    - "customer_since_year"
 
 preprocessing:
   encoder: "onehot"      # winner of the 4x4 empirical grid (onehot/ordinal/count/target x none/standard/minmax/robust),
@@ -48,8 +62,55 @@ preprocessing:
   imputation:
     numeric_strategy: "knn"
     categorical_strategy: "most_frequent"
-  numeric_features: ["Total a Pagar", "Total Bruto", "Total Liquido", "Total Imp_", "Total Portes","Total Desc_ Global","Total Desc_ Linha","Custo","N_ Detalhes","invoice_count_current_purchase","days_since_previous_purchase","customer_tenure_days","prior_purchase_count","prior_total_spend","prior_mean_purchase_value","prior_std_purchase_value","prior_min_purchase_value","prior_max_purchase_value","prior_mean_gap_days","prior_std_gap_days","purchase_count_30d","spend_30d","purchase_count_90d","spend_90d","purchase_count_180d","spend_180d","purchase_count_365d","spend_365d", "recency_ratio", "spend_previous_90d", "purchase_count_previous_90d", "spend_trend", "frequency_trend"]
-  categorical_features: ["payment_type", "salesperson", "commercial_zone", "transport_method", "warehouse", "document_series", commercial_region, "company_name", "purchase_month", "purchase_weekday"]
+  numeric_features:
+    - "Total a Pagar"
+    - "Total Bruto"
+    - "Total Liquido"
+    - "Total Imp_"
+    - "Total Portes"
+    - "Total Desc_ Global"
+    - "Total Desc_ Linha"
+    - "Custo"
+    - "N_ Detalhes"
+    - "invoice_count_current_purchase"
+    - "days_since_previous_purchase"
+    - "customer_tenure_days"
+    - "prior_purchase_count"
+    - "prior_total_spend"
+    - "prior_mean_purchase_value"
+    - "prior_std_purchase_value"
+    - "prior_min_purchase_value"
+    - "prior_max_purchase_value"
+    - "prior_mean_gap_days"
+    - "prior_std_gap_days"
+    - "purchase_count_30d"
+    - "spend_30d"
+    - "purchase_count_90d"
+    - "spend_90d"
+    - "purchase_count_180d"
+    - "spend_180d"
+    - "purchase_count_365d"
+    - "spend_365d"
+    - "years_since_customer_start"
+    - "custo_zero"
+    - "custo_superior_liquido"
+    - "recency_ratio"
+    - "spend_trend"
+    - "frequency_trend"
+  categorical_features:
+    - "payment_type"
+    - "salesperson"
+    - "commercial_zone"
+    - "transport_method"
+    - "warehouse"
+    - "document_series"
+    - "invoice_grupo"
+    - "country_or_region"
+    - "commercial_region"
+    - "municipality"
+    - "company_name"
+    - "purchase_month"
+    - "purchase_weekday"
 
 # Select the model here. Edit only its own params in models below.
 model:
@@ -226,4 +287,3 @@ output:
   results_dir: "results"   # each run's full report is saved here as a timestamped .txt file
   scoreboard: "results/runs.csv"
   model_path: "models/model.joblib"
-  history_path: "models/history.joblib"
