@@ -21,7 +21,11 @@ def predict(df: pd.DataFrame, pipeline, config: dict, threshold: float = 0.5) ->
     """
     repaired = prepare_transaction_features(df)
     clean = clean_dataset(repaired, config["diagnostics"], config["data"])
-    clean = enrich_with_customers(clean,customers_path=config["data"].get("customers_path"),date_col=config["data"]["date_column"],)
+    clean = enrich_with_customers(
+        clean,
+        join_config=config["customer_join"],
+        date_col=config["data"]["date_column"],
+    )
     clean = add_engineered_features(clean, date_col=config["data"]["date_column"])
     X, _, _ = split_features_target(clean, config["data"], config["preprocessing"].get("mnar_indicator_sources", []))
     probability = pipeline.predict_proba(X)[:, 1]
