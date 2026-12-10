@@ -284,11 +284,11 @@ output:
 
 regression:
   target: spend_next_90d
+  target_transform: none  # log1p | boxcox | yeojohnson | none
   nonnegative_predictions: true  # Apply the same rule during CV and batch prediction.
   selection_metric: r2  # mae/rmse: lower is better; r2: higher is better.
-
   model:
-    type: hist_gradient_boosting
+    type: hist_gradient_boosting #random_forest  # gradient_boosting #hist_gradient_boosting
 
   models:
     ridge:
