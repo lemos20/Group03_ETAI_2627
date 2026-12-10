@@ -17,13 +17,16 @@ from sklearn.base import clone
 from sklearn.dummy import DummyRegressor
 from predict import load_model_artifact
 
-from src.data import load_data
+from src.data import load_data, build_history, clean_data, drop_empty_rows, prepare_transaction_features
+from src.customer_enrichment import  enrich_with_customers
 from src.preprocessing import (
     build_cv,
     clean_dataset,
     drop_duplicate_rows,
     split_dev_test,
     split_features_target,
+    add_engineered_features,
+    prepare_external_data
 )
 from src.regression_model import build_regression_pipeline
 from src.regression_preprocessing import (
@@ -94,6 +97,13 @@ def run_regression(config_path="config.yaml", *, model=None):
 
     # Load the already-cleaned CSV.
     frame = load_data(config["data"]["path"])
+    frame, _ = drop_empty_rows(frame)
+    frame = frame.reset_index(drop=True)
+    if config.get("cleaning", {}).get("enabled", True):
+        history = build_history(frame)
+        frame = clean_data(frame, history)
+    else:
+        frame = prepare_transaction_features(frame)
 
     frame = clean_dataset(
         frame,
@@ -104,14 +114,26 @@ def run_regression(config_path="config.yaml", *, model=None):
     frame = drop_duplicate_rows(
         frame,
         config["diagnostics"].get("id_column"),
-    )
+    ).reset_index(drop=True)
 
     if not frame.index.is_unique:
         raise ValueError(
             "A unique dataframe index is required for target alignment"
         )
-
+    
     prep_config = merge_regression_preprocessing(config)
+
+    if config.get("customer_join", {}).get("enabled", False):
+        frame = enrich_with_customers(
+            frame,
+            join_config=config["customer_join"],
+            date_col=config["data"]["date_column"],
+        )
+
+    frame = add_engineered_features(
+        frame,
+        date_col=config["data"]["date_column"],
+    )
 
     X, y_class, extras = split_features_target(
         frame,
@@ -503,6 +525,12 @@ def run_regression(config_path="config.yaml", *, model=None):
             oof[valid_oof],
         )
 
+        gap_note = (
+            "Gap is train_r2 - val_r2; positive values mean lower R2 on validation than training."
+            if metric == "r2"
+            else f"Gap is val_{metric} - train_{metric}; positive values mean higher error on validation than training."
+        )
+
         report_lines.extend([
             "",
             "Mean and sample standard deviation:",
@@ -517,7 +545,7 @@ def run_regression(config_path="config.yaml", *, model=None):
                 "Pooled OOF metrics "
                 f"(different from fold means): {pooled}"
             ),
-            "Positive gap means validation is worse than training.",
+            gap_note,
         ])
 
         report_lines.extend(tuning_details)
@@ -775,66 +803,45 @@ def predict_conditional_spend(
         or config["output"]["model_path"]
     )
 
-    classifier, threshold, _ = load_model_artifact(classifier_path)
+    classifier, threshold, meta = load_model_artifact(classifier_path)
     regressor = joblib.load(reg["output"]["model_path"])
 
     raw = load_data(input_path)
 
-    clean = clean_dataset(
-        raw,
-        config["diagnostics"],
-        config["data"],
-    )
-
-    if (
-        len(clean) != len(raw)
-        or not clean.index.equals(raw.index)
-    ):
-        raise ValueError(
-            "Prediction cleaning must preserve "
-            "every input row and its order"
-        )
-
     id_column = config["diagnostics"]["id_column"]
     class_target = config["data"]["target"]
 
-    sources_class = config["preprocessing"].get(
-        "mnar_indicator_sources",
-        [],
+    config_class = deepcopy(config)
+    config_class["preprocessing"]["mnar_indicator_sources"] = config["preprocessing"].get(
+        "mnar_indicator_sources", []
     )
 
-    sources_reg = reg.get(
-        "preprocessing", {}
-    ).get(
-        "mnar_indicator_sources",
-        sources_class,
-    )
+    config_reg = deepcopy(config)
+    config_reg["preprocessing"] = merge_regression_preprocessing(config)
 
-    X_class, _, _ = split_features_target(
-        clean,
-        config["data"],
-        sources_class,
-    )
-
-    X_reg, _, _ = split_features_target(
-        clean,
-        config["data"],
-        sources_reg,
-    )
+    X_class, _, _ = prepare_external_data(raw, config_class)
+    X_reg, _, _ = prepare_external_data(raw, config_reg)
 
     targets = [class_target, reg["target"]]
+    X_class = X_class.drop(columns=targets, errors="ignore")
+    X_reg = X_reg.drop(columns=targets, errors="ignore")
 
-    X_class = X_class.drop(
-        columns=targets,
-        errors="ignore",
+    has_explicit_threshold = (
+        isinstance(meta, dict) and "decision_threshold" in meta
+    ) or (
+        classification_model is None
+        and getattr(classifier, "decision_threshold", None) is not None
     )
 
-    X_reg = X_reg.drop(
-        columns=targets,
-        errors="ignore",
-    )
-
-    decisions = np.asarray(classifier.predict(X_class))
+    if has_explicit_threshold and threshold is not None and hasattr(classifier, "predict_proba"):
+        proba = np.asarray(classifier.predict_proba(X_class))
+        if proba.ndim != 2 or proba.shape[1] < 2:
+            raise ValueError(
+                "The saved classifier must return 2-column probabilities for thresholding"
+            )
+        decisions = (proba[:, 1] >= float(threshold)).astype(int)
+    else:
+        decisions = np.asarray(classifier.predict(X_class))
 
     if (
         decisions.shape != (len(raw),)

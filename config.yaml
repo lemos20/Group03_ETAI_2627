@@ -316,15 +316,15 @@ regression:
         random_state: 42
 
   preprocessing:
-    encoder: onehot
+    encoder: count
     scaler: standard
     random_state: 42
     imputation:
-      numeric_strategy: knn  # median | mean | knn | iterative | random_forest | native
+      numeric_strategy: native  # median | mean | knn | iterative | random_forest | native
       categorical_strategy: most_frequent
     
   feature_selection:
-    enabled: false
+    enabled: true
     min_votes: 2
     random_state: 42
     forest_estimators: 100
