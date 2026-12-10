@@ -171,14 +171,14 @@ models:
       random_state: 42
 
   hist_gradient_boosting:
-    decision_threshold: 0.4
+    decision_threshold: 0.5
     params:
-      max_iter: 150
-      learning_rate: 0.04
-      max_depth: 2
+      max_iter: 250
+      learning_rate: 0.05
+      max_depth: 3
       max_leaf_nodes: 31
       min_samples_leaf: 50
-      l2_regularization: 0.01
+      l2_regularization: 1.00
       max_features: 0.9
       early_stopping: false
       random_state: 42
@@ -239,12 +239,13 @@ tuning:
       model__n_estimators: {type: int, low: 25, high: 400, log: true}
       model__learning_rate: {type: float, low: 0.01, high: 1.0, log: true}
     hist_gradient_boosting:
-      model__max_iter: {type: int, low: 100, high: 250}
-      model__learning_rate: {type: float, low: 0.025, high: 0.06, log: true}
-      model__max_depth: {type: int, low: 1, high: 3}
-      model__min_samples_leaf: {type: int, low: 30, high: 80}
-      model__l2_regularization: {type: float, low: 0.001, high: 1.0, log: true}
-      decision_threshold: {type: float, low: 0.35, high: 0.45}
+      model__max_iter: {type: int, low: 100, high: 500}
+      model__learning_rate: {type: float, low: 0.025, high: 0.15, log: true}
+      model__max_depth: {type: int, low: 2, high: 5}
+      model__min_samples_leaf: {type: int, low: 10, high: 60}
+      model__l2_regularization: {type: float, low: 0.001, high: 20, log: true}
+      model__max_features: {type: float, low: 0.75, high: 1.0}
+      decision_threshold: {type: float, low: 0.2, high: 0.8}
     naive_bayes:
       model__var_smoothing: {type: float, low: 1e-12, high: 1e-6, log: true}
     xgboost:
@@ -272,7 +273,7 @@ anomaly_config:
     "random_state": 42            # isolation_forest
 
 testing:
-  enabled: true
+  enabled: false
   path: "data/raw/test.csv"
   predictions_output: "results/submission.csv"
 
@@ -280,3 +281,91 @@ output:
   results_dir: "results"   # each run's full report is saved here as a timestamped .txt file
   scoreboard: "results/runs.csv"
   model_path: "models/model.joblib"
+
+regression:
+  target: spend_next_90d
+  nonnegative_predictions: true  # Apply the same rule during CV and batch prediction.
+  selection_metric: r2  # mae/rmse: lower is better; r2: higher is better.
+
+  model:
+    type: hist_gradient_boosting
+
+  models:
+    ridge:
+      params: {alpha: 1.0}
+    random_forest:
+      params:
+        n_estimators: 200
+        min_samples_leaf: 5
+        random_state: 42
+        n_jobs: 1
+    gradient_boosting:
+      params:
+        n_estimators: 100
+        learning_rate: 0.1
+        max_depth: 3
+        random_state: 42
+    hist_gradient_boosting:
+      params:
+        max_iter: 100
+        learning_rate: 0.1
+        max_leaf_nodes: 31
+        min_samples_leaf: 20
+        l2_regularization: 0.0
+        early_stopping: false
+        random_state: 42
+
+  preprocessing:
+    encoder: onehot
+    scaler: standard
+    random_state: 42
+    imputation:
+      numeric_strategy: knn  # median | mean | knn | iterative | random_forest | native
+      categorical_strategy: most_frequent
+    
+  feature_selection:
+    enabled: false
+    min_votes: 2
+    random_state: 42
+    forest_estimators: 100
+    lasso_alpha: 0.01
+    search_space:
+      # 0 lets the inner search compare selection with keeping every feature.
+      select__min_votes: {type: int, low: 0, high: 3}
+
+  anomaly_config:
+    method: isolation_forest  # none | isolation_forest | lof; appends a score, never drops rows.
+    n_neighbors: 20
+    random_state: 42
+
+  tuning:
+    enabled: true
+    n_trials: 50
+    n_splits: 3
+    train_size: 700  # Used only when cv.method is sliding_window.
+    validation_days: 90
+    random_state: 42
+    n_jobs: 1
+    search_spaces:
+      ridge:
+        model__alpha: {type: float, low: 0.01, high: 1000.0, log: true}
+      random_forest:
+        model__max_depth: {type: categorical, choices: [null, 5, 10, 20]}
+        model__min_samples_leaf: {type: int, low: 2, high: 40}
+        model__max_features: {type: categorical, choices: [0.5, 0.8, 1.0]}
+      gradient_boosting:
+        model__n_estimators: {type: int, low: 50, high: 300}
+        model__learning_rate: {type: float, low: 0.02, high: 0.2, log: true}
+        model__max_depth: {type: int, low: 1, high: 4}
+        model__min_samples_leaf: {type: int, low: 5, high: 80}
+      hist_gradient_boosting:
+        model__max_iter: {type: int, low: 50, high: 300}
+        model__learning_rate: {type: float, low: 0.02, high: 0.2, log: true}
+        model__max_depth: {type: int, low: 2, high: 6}
+        model__min_samples_leaf: {type: int, low: 10, high: 100}
+        model__l2_regularization: {type: categorical, choices: [0.0, 0.1, 1.0, 5.0, 10.0]}
+
+  output:
+    results_dir: results/regression
+    scoreboard: results/regression/runs.csv
+    model_path: models/regression.joblib
