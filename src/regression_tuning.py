@@ -2,6 +2,8 @@
 
 from copy import deepcopy
 
+from sklearn.compose import TransformedTargetRegressor
+
 from src.tuning import tune_pipeline
 
 
@@ -69,7 +71,11 @@ def tune_regression(
             "and a nonempty search space"
         )
 
-    available = pipeline.get_params(deep=True)
+    is_ttr = isinstance(pipeline, TransformedTargetRegressor)
+    prefix = "regressor__" if is_ttr else ""
+
+    mapped_space = {}
+    reverse_map = {}
 
     for name, spec in space.items():
         if name == "decision_threshold":
@@ -77,23 +83,38 @@ def tune_regression(
                 "Regression has no classification decision threshold"
             )
 
-        if name not in available:
-            raise ValueError(
-                "Search parameter is absent from the regression "
-                f"pipeline: {name}"
-            )
-
         if spec.get("type") not in {"int", "float", "categorical"}:
             raise ValueError(f"Invalid search specification: {name}")
 
-    return tune_pipeline(
+        mapped_name = (
+            f"{prefix}{name}"
+            if is_ttr and not name.startswith(prefix)
+            else name
+        )
+        mapped_space[mapped_name] = spec
+        reverse_map[mapped_name] = name
+
+    available = pipeline.get_params(deep=True)
+    for mapped_name, original_name in reverse_map.items():
+        if mapped_name not in available:
+            raise ValueError(
+                "Search parameter is absent from the regression "
+                f"pipeline: {original_name}"
+            )
+
+    best, study = tune_pipeline(
         pipeline,
         X,
         y,
         folds,
         SCORERS[metric],
-        space,
+        mapped_space,
         n_trials,
         seed,
         n_jobs=n_jobs,
     )
+
+    if is_ttr and isinstance(best, dict):
+        best = {reverse_map.get(k, k): v for k, v in best.items()}
+
+    return best, study

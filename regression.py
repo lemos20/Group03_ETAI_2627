@@ -51,7 +51,9 @@ from src.regression_tuning import (
 
 def selection_details(fitted):
     """Report feature counts and any predefined selector fallback."""
-    selector = fitted.named_steps.get("select")
+    estimator = getattr(fitted, "regressor_", None) or getattr(fitted, "regressor", None) or fitted
+    named_steps = getattr(estimator, "named_steps", None) or {}
+    selector = named_steps.get("select")
 
     if selector is None:
         return {
@@ -613,7 +615,28 @@ def run_regression(config_path="config.yaml", *, model=None):
             y_spend.iloc[final_idx],
         )
 
-        final_pipeline.set_params(memory=None)
+        target_estimator = (
+            getattr(final_pipeline, "regressor_", None)
+        or getattr(final_pipeline, "regressor", None)
+        or final_pipeline
+        )
+        if "memory" in target_estimator.get_params(deep=False):
+            target_estimator.set_params(memory=None)
+
+            model_path = Path(output["model_path"])
+
+        save_regression_pipeline(
+            model_path,
+            final_pipeline,
+        )
+
+        target_estimator = (
+            getattr(final_pipeline, "regressor_", None)
+            or getattr(final_pipeline, "regressor", None)
+            or final_pipeline
+        )
+        if "memory" in target_estimator.get_params(deep=False):
+            target_estimator.set_params(memory=None)
 
         model_path = Path(output["model_path"])
 
@@ -622,16 +645,15 @@ def run_regression(config_path="config.yaml", *, model=None):
             final_pipeline,
         )
 
-        names_before = final_pipeline.named_steps[
-            "prep"
-        ].get_feature_names_out()
+        named_steps = getattr(target_estimator, "named_steps", {})
+        names_before = named_steps["prep"].get_feature_names_out()
 
-        if "anomaly" in final_pipeline.named_steps:
-            names_before = final_pipeline.named_steps[
+        if "anomaly" in named_steps:
+            names_before = named_steps[
                 "anomaly"
             ].get_feature_names_out(names_before)
 
-        selector = final_pipeline.named_steps.get("select")
+        selector = named_steps.get("select")
 
         support = (
             selector.get_support()

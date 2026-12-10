@@ -1,6 +1,7 @@
 """Regression model factory, feature selection and complete estimator pipeline."""
 import warnings
 import numpy as np
+import sklearn
 from sklearn.pipeline import Pipeline
 from sklearn.base import BaseEstimator
 from sklearn.feature_selection import SelectorMixin
@@ -10,6 +11,7 @@ from sklearn.ensemble import GradientBoostingRegressor, RandomForestRegressor, H
 from sklearn.linear_model import Lasso, Ridge
 from sklearn.impute import SimpleImputer
 from sklearn.preprocessing import StandardScaler
+from sklearn.compose import TransformedTargetRegressor
 from src.regression_preprocessing import build_regression_preprocessor, RegressionAnomalyScore
 
 _REGRESSORS = {
@@ -125,7 +127,20 @@ def build_regression_pipeline(config, memory=None):
             lasso_alpha=selection.get("lasso_alpha", 0.01),
         )))
     steps.append(("model", build_regression_model({"type": selected, "params": params})))
-    return RegressionPipeline(
+    pipeline = RegressionPipeline(
         steps, memory=memory,
         nonnegative_predictions=reg.get("nonnegative_predictions", True),
     )
+
+    target_transform = (reg.get("target_transform") or "none").lower()
+    if target_transform == "log1p":
+        return TransformedTargetRegressor(
+            regressor=pipeline,
+            func=np.log1p,
+            inverse_func=np.expm1,
+            check_inverse=False,
+        )
+    if target_transform not in ("none", "identity"):
+        raise ValueError(f"Unsupported regression.target_transform: {target_transform}")
+
+    return pipeline
