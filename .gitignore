@@ -1,3 +1,5 @@
 /models
 /results
 /src/__pycache__
+/.venv
+/src/__pycache__
