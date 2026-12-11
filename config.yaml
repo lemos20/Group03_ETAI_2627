@@ -243,8 +243,8 @@ tuning:
       model__learning_rate: {type: float, low: 0.025, high: 0.15, log: true}
       model__max_depth: {type: int, low: 2, high: 5}
       model__min_samples_leaf: {type: int, low: 10, high: 60}
-      model__l2_regularization: {type: float, low: 0.001, high: 20, log: true}
-      model__max_features: {type: float, low: 0.75, high: 1.0}
+      model__l2_regularization: {type: float, low: 0.1, high: 50, log: true}
+      model__max_features: {type: float, low: 0.5, high: 1.0}
       decision_threshold: {type: float, low: 0.2, high: 0.8}
     naive_bayes:
       model__var_smoothing: {type: float, low: 1e-12, high: 1e-6, log: true}
@@ -320,8 +320,14 @@ regression:
     scaler: standard
     random_state: 42
     imputation:
-      numeric_strategy: native  # median | mean | knn | iterative | random_forest | native
+      numeric_strategy: native
       categorical_strategy: most_frequent
+    extra_numeric_features:
+      - "spend_rate_90d"
+      - "spend_rate_365d"
+      - "spend_rate_tenure"
+      - "current_vs_mean_spend"
+      - "value_per_detail"
     
   feature_selection:
     enabled: true
@@ -331,7 +337,7 @@ regression:
     lasso_alpha: 0.01
     search_space:
       # 0 lets the inner search compare selection with keeping every feature.
-      select__min_votes: {type: int, low: 0, high: 3}
+      select__min_votes: {type: int, low: 1, high: 3}
 
   anomaly_config:
     method: isolation_forest  # none | isolation_forest | lof; appends a score, never drops rows.
@@ -340,7 +346,7 @@ regression:
 
   tuning:
     enabled: true
-    n_trials: 50
+    n_trials: 80
     n_splits: 3
     train_size: 700  # Used only when cv.method is sliding_window.
     validation_days: 90
@@ -359,11 +365,13 @@ regression:
         model__max_depth: {type: int, low: 1, high: 4}
         model__min_samples_leaf: {type: int, low: 5, high: 80}
       hist_gradient_boosting:
-        model__max_iter: {type: int, low: 50, high: 300}
-        model__learning_rate: {type: float, low: 0.02, high: 0.2, log: true}
-        model__max_depth: {type: int, low: 2, high: 6}
-        model__min_samples_leaf: {type: int, low: 10, high: 100}
-        model__l2_regularization: {type: categorical, choices: [0.0, 0.1, 1.0, 5.0, 10.0]}
+        model__loss: {type: categorical, choices: ["squared_error", "poisson"]}
+        model__max_iter: {type: int, low: 100, high: 400}
+        model__learning_rate: {type: float, low: 0.015, high: 0.15, log: true}
+        model__max_depth: {type: int, low: 1, high: 5}
+        model__min_samples_leaf: {type: int, low: 15, high: 150}
+        model__l2_regularization: {type: float, low: 0.1, high: 100.0, log: true}
+        model__max_features: {type: float, low: 0.5, high: 1.0}
 
   output:
     results_dir: results/regression

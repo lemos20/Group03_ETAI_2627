@@ -6,12 +6,19 @@ from copy import deepcopy
 from sklearn.impute import SimpleImputer
 from sklearn.utils.validation import check_is_fitted
 
+
 def merge_regression_preprocessing(config):
     """Apply regression overrides without changing classification settings."""
     result = deepcopy(config["preprocessing"])
     for key, value in config["regression"].get("preprocessing", {}).items():
         if key == "imputation":
             result.setdefault(key, {}).update(deepcopy(value))
+        elif key == "extra_numeric_features":
+            existing = list(result.get("numeric_features", []))
+            for col in value or []:
+                if col not in existing:
+                    existing.append(col)
+            result["numeric_features"] = existing
         else:
             result[key] = deepcopy(value)
     return result

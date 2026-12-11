@@ -67,6 +67,45 @@ def selection_details(fitted):
         "fallback_used": bool(selector.fallback_used_),
     }
 
+REGRESSION_SPEND_FEATURES = [
+    "spend_rate_90d",
+    "spend_rate_365d",
+    "spend_rate_tenure",
+    "current_vs_mean_spend",
+    "value_per_detail",
+]
+
+
+def add_regression_spend_features(df: pd.DataFrame) -> pd.DataFrame:
+    """Add spend-rate and relative-order features strictly for regression."""
+    out = df.copy()
+
+    if "spend_90d" in out.columns:
+        out["spend_rate_90d"] = pd.to_numeric(out["spend_90d"], errors="coerce") / 90.0
+
+    if "spend_365d" in out.columns:
+        out["spend_rate_365d"] = pd.to_numeric(out["spend_365d"], errors="coerce") / 365.0
+
+    if {"prior_total_spend", "customer_tenure_days"}.issubset(out.columns):
+        total_spend = pd.to_numeric(out["prior_total_spend"], errors="coerce")
+        tenure = np.maximum(pd.to_numeric(out["customer_tenure_days"], errors="coerce"), 1.0)
+        out["spend_rate_tenure"] = total_spend / tenure
+
+    if {"Total Liquido", "prior_mean_purchase_value"}.issubset(out.columns):
+        liq = pd.to_numeric(out["Total Liquido"], errors="coerce")
+        mean_prev = pd.to_numeric(out["prior_mean_purchase_value"], errors="coerce")
+        out["current_vs_mean_spend"] = np.where(mean_prev > 0, liq / mean_prev, np.nan)
+
+    if {"Total Liquido", "N_ Detalhes"}.issubset(out.columns):
+        liq = pd.to_numeric(out["Total Liquido"], errors="coerce")
+        details = np.maximum(pd.to_numeric(out["N_ Detalhes"], errors="coerce"), 1.0)
+        out["value_per_detail"] = liq / details
+
+    present = [col for col in REGRESSION_SPEND_FEATURES if col in out.columns]
+    if present:
+        out[present] = out[present].replace([np.inf, -np.inf], np.nan)
+
+    return out
 
 def run_regression(config_path="config.yaml", *, model=None):
     """Evaluate conditional spend on returners with observed targets.
@@ -136,6 +175,8 @@ def run_regression(config_path="config.yaml", *, model=None):
         frame,
         date_col=config["data"]["date_column"],
     )
+
+    frame = add_regression_spend_features(frame)
 
     X, y_class, extras = split_features_target(
         frame,
