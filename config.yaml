@@ -19,7 +19,7 @@ test_set:
 
 cv:
   method: "expanding_window"  # sliding_window | expanding_window
-  n_splits: 6
+  n_splits: 18
   train_size: 2500  # Purchase rows per outer fold (sliding_window only)
   gap_days: 90
   validation_days: 90
@@ -112,10 +112,10 @@ preprocessing:
   categorical_features:
     - "payment_type"
     - "salesperson"
-    - "warehouse"            # importante
-    - "document_series"      # medio
+    - "warehouse"            
+    - "document_series"      
     - "invoice_grupo"        
-   # - "commercial_region"
+    - "commercial_region"
     - "purchase_month"
     - "purchase_weekday"
 
