@@ -262,7 +262,8 @@ class AnomalyScore(TransformerMixin, BaseEstimator):
 
 def build_preprocessor(preprocessing_config: dict) -> ColumnTransformer:
     """
-    Builds the preprocessing pipeline with optional rare-category grouping.
+    Builds the preprocessing pipeline using the configured encoder for all
+    categorical features, without rare-category grouping.
     """
     imputation = preprocessing_config.get("imputation", {})
     scaler_factory = _SCALERS[preprocessing_config["scaler"]]
@@ -294,53 +295,12 @@ def build_preprocessor(preprocessing_config: dict) -> ColumnTransformer:
         ("encode", encoder),
     ])
 
-    # Rare-category grouping configuration
-    rare_config = preprocessing_config.get("rare_categories", {})
-
-    rare_frequencies = (
-        rare_config.get("min_frequency", {})
-        if rare_config.get("enabled", False)
-        else {}
-    )
-
-    categorical_cols = preprocessing_config["categorical_features"]
-
-    if rare_frequencies and encoder_name != "onehot":
-        raise ValueError(
-            "Rare-category grouping requires encoder='onehot'."
-        )
-
-    # Categorical features without grouping
-    regular_cols = [
-        col for col in categorical_cols
-        if col not in rare_frequencies
-    ]
-
     transformers = [
         ("numeric", numeric_pipeline,
          preprocessing_config["numeric_features"]),
-
-        ("categorical", categorical_pipeline, regular_cols),
+        ("categorical", categorical_pipeline,
+         preprocessing_config["categorical_features"]),
     ]
-
-    # Categorical features with rare-category grouping
-    for col in categorical_cols:
-
-        if col not in rare_frequencies:
-            continue
-
-        rare_pipeline = Pipeline([
-            ("impute", SimpleImputer(strategy=categorical_strategy)),
-            ("encode", OneHotEncoder(
-                handle_unknown="infrequent_if_exist",
-                sparse_output=False,
-                min_frequency=rare_frequencies[col],
-            )),
-        ])
-
-        transformers.append(
-            (f"rare_{col}", rare_pipeline, [col])
-        )
 
     # Missingness indicators
     indicator_cols = [
