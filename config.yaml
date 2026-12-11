@@ -50,11 +50,22 @@ customer_join:
     - "customer_since_year"
 
 preprocessing:
-  encoder: "onehot"      # winner of the 4x4 empirical grid (onehot/ordinal/count/target x none/standard/minmax/robust),
-  scaler: "none"     # scored on accuracy across 15 repeated splits -- see 02_preprocessing.ipynb's grid + paired check
+  encoder: "onehot"   
+  rare_categories:
+    enabled: false
+    min_frequency:
+      company_name: 2
+      commercial_region: 1   # winner of the 4x4 empirical grid (onehot/ordinal/count/target x none/standard/minmax/robust),
+  scaler: "standard"     # scored on accuracy across 15 repeated splits -- see 02_preprocessing.ipynb's grid + paired check
   imputation:
-    numeric_strategy: "median"
+    numeric_strategy: "knn"
     categorical_strategy: "most_frequent"
+  
+  historical_repeat:
+    enabled: true
+    alpha: 2
+    horizon_days: 90  
+  
   numeric_features:
     - "Total a Pagar"
  #   - "Total Bruto"
@@ -103,16 +114,26 @@ preprocessing:
     - "recent_frequency_share"
     - "recent_spend_share"
 
+    - "historical_repeat_count"
+    - "historical_repeat_rate_smoothed"
 
   categorical_features:
+    - "payment_type"
+    - "salesperson"
+   # - "commercial_zone"
+    - "warehouse"            # importante
+    - "document_series"      # medio
+    - "invoice_grupo"        
+   # - "country_or_region"
+    - "commercial_region"
+   # - "municipality"
+    - "company_name"
     - "purchase_month"
     - "purchase_weekday"
-  
-   
 
 # Select the model here. Edit only its own params in models below.
 model:
-  type: "xgboost"  # dummy | logistic_regression | decision_tree | random_forest | oblique_random_forest | adaboost | gradient_boosting | hist_gradient_boosting | naive_bayes | xgboost
+  type: "hist_gradient_boosting"  # dummy | logistic_regression | decision_tree | random_forest | oblique_random_forest | adaboost | gradient_boosting | hist_gradient_boosting | naive_bayes | xgboost
 
 # Fixed starting parameters (not tuned results). Shared preprocessing and
 # temporal folds are unchanged. Optuna overrides sampled params when enabled.
@@ -176,15 +197,15 @@ models:
       random_state: 42
 
   hist_gradient_boosting:
-    decision_threshold: 0.42
+    decision_threshold: 0.4
     params:
-      max_iter: 180
-      learning_rate: 0.055
+      max_iter: 150
+      learning_rate: 0.04
       max_depth: 2
       max_leaf_nodes: 31
-      min_samples_leaf: 115
-      l2_regularization: 0.75
-      max_features: 0.70
+      min_samples_leaf: 50
+      l2_regularization: 0.01
+      max_features: 0.9
       early_stopping: false
       random_state: 42
 
@@ -212,7 +233,7 @@ models:
       n_jobs: 1
 
 tuning:
-  enabled: true
+  enabled: false
   n_trials: 200
   n_splits: 3
   n_jobs: 1
@@ -265,7 +286,7 @@ tuning:
       decision_threshold: {type: float, low: 0.30, high: 0.48}
 
 feature_selection:
-  enabled: false
+  enabled: true
   min_votes: 2
   random_state: 42
   search_space:
@@ -277,9 +298,9 @@ anomaly_config:
     "random_state": 42            # isolation_forest
 
 testing:
-  enabled: false
+  enabled: true
   path: "data/raw/test.csv"
-  predictions_output: "results/submission2.csv"
+  predictions_output: "results/submission.csv"
 
 output:
   results_dir: "results"   # each run's full report is saved here as a timestamped .txt file

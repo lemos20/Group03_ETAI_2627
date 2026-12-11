@@ -3,9 +3,8 @@ import argparse
 import pandas as pd
 import yaml
 
-from src.preprocessing import clean_dataset, split_features_target, add_engineered_features
-from src.data import prepare_transaction_features, load_data
-from src.customer_enrichment import enrich_with_customers
+from src.preprocessing import prepare_external_data, build_submission
+from src.data import load_data
 
 def load_model_artifact(model_path: str):
     """Load either a packed artifact dict or a raw sklearn pipeline (backward compatible)."""
@@ -14,25 +13,22 @@ def load_model_artifact(model_path: str):
         return loaded["pipeline"], loaded.get("decision_threshold", 0.5), loaded
     return loaded, getattr(loaded, "decision_threshold", 0.5), {}
 
-def predict(df: pd.DataFrame, pipeline, config: dict, threshold: float = 0.5) -> pd.DataFrame:
+def predict(df: pd.DataFrame, pipeline, config: dict, threshold: float | None = None) -> pd.DataFrame:
     """Returns the ID, the probability of a repeat purchase and the decision for every row of `df`.
 
     Raw purchases are prepared without historical reconstruction; no row is dropped.
     """
-    repaired = prepare_transaction_features(df)
-    clean = clean_dataset(repaired, config["diagnostics"], config["data"])
-    clean = enrich_with_customers(
-        clean,
-        join_config=config["customer_join"],
-        date_col=config["data"]["date_column"],
-    )
-    clean = add_engineered_features(clean, date_col=config["data"]["date_column"])
-    X, _, _ = split_features_target(clean, config["data"], config["preprocessing"].get("mnar_indicator_sources", []))
+    X, _, _ = prepare_external_data(df, config)
     probability = pipeline.predict_proba(X)[:, 1]
-    id_column = config["diagnostics"]["id_column"]
-    ids = df[id_column] if id_column in df.columns else pd.Series(range(len(df)), index=df.index)
-    return pd.DataFrame({"ID": ids, "probability": probability,
-                         "repeat_purchase_90d": (probability >= threshold).astype(int)})
+    if threshold is None:
+        prediction = pipeline.predict(X)
+    else:
+        if not 0 <= threshold <= 1:
+            raise ValueError("threshold must be between 0 and 1.")
+        prediction = (probability >= threshold).astype(int)
+    output = build_submission(df, prediction, config)
+    output.insert(1, "probability", probability)
+    return output
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Predict a CSV with the model saved by main.py.")
@@ -46,13 +42,17 @@ if __name__ == "__main__":
     with open(args.config) as f:
         config = yaml.safe_load(f)
 
-    pipeline, saved_threshold, meta = load_model_artifact(config["output"]["model_path"])
+    pipeline, _, meta = load_model_artifact(config["output"]["model_path"])
 
-    threshold = args.threshold if args.threshold is not None else saved_threshold
-    source = "CLI override" if args.threshold is not None else f"saved artifact (run={meta.get('run', 'legacy')})"
+    if args.threshold is not None:
+        decision = f"threshold={args.threshold:.4f} [CLI override]"
+    else:
+        model_threshold = getattr(pipeline, "decision_threshold", None)
+        rule = f"threshold={model_threshold:.4f}" if model_threshold is not None else "native decision rule"
+        decision = f"{rule} [saved model (run={meta.get('run', 'legacy')})]"
 
-    predictions = predict(load_data(args.input), pipeline, config, threshold)
+    predictions = predict(load_data(args.input), pipeline, config, args.threshold)
     predictions.to_csv(args.output, index=False)
     if args.submission:
-        predictions[["ID", "repeat_purchase_90d"]].to_csv(args.submission, index=False)
-    print(f"{len(predictions)} rows predicted using threshold={threshold:.4f} [{source}] -> {args.output}")
+        predictions[[config["diagnostics"]["id_column"], config["data"]["target"]]].to_csv(args.submission, index=False)
+    print(f"{len(predictions)} rows predicted using {decision} -> {args.output}")
