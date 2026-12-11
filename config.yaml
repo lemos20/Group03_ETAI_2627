@@ -43,19 +43,11 @@ customer_join:
   path: "data/raw/clientes.csv"
   key: "customer_id"
   columns:
-    - "country_or_region"
     - "commercial_region"
-    - "municipality"
-    - "company_name"
     - "customer_since_year"
 
 preprocessing:
   encoder: "onehot"   
-  rare_categories:
-    enabled: false
-    min_frequency:
-      company_name: 2
-      commercial_region: 1   # winner of the 4x4 empirical grid (onehot/ordinal/count/target x none/standard/minmax/robust),
   scaler: "standard"     # scored on accuracy across 15 repeated splits -- see 02_preprocessing.ipynb's grid + paired check
   imputation:
     numeric_strategy: "knn"
@@ -120,14 +112,10 @@ preprocessing:
   categorical_features:
     - "payment_type"
     - "salesperson"
-   # - "commercial_zone"
     - "warehouse"            # importante
     - "document_series"      # medio
     - "invoice_grupo"        
-   # - "country_or_region"
-    - "commercial_region"
-   # - "municipality"
-    - "company_name"
+   # - "commercial_region"
     - "purchase_month"
     - "purchase_weekday"
 
