@@ -130,10 +130,30 @@ def main():
           + (f"{len(X_test)} holdout rows reserved for final evaluation" if holdout_enabled
              else "no internal holdout"))
     print(f"Feature selection: {'enabled' if selection_enabled else 'disabled'}   "
-          f"min_votes={selection_config.get('min_votes', 2)}   "
-          f"random_state={selection_config.get('random_state')}"
-          f"Anomaly detection: {anomaly_method}")
-    print("Input columns:", ", ".join(X_dev.columns))
+      f"min_votes={selection_config.get('min_votes', 2)}   "
+      f"random_state={selection_config.get('random_state')}")
+
+    print(f"Anomaly detection: {anomaly_method}")
+
+    numeric = config["preprocessing"]["numeric_features"]
+    categorical = config["preprocessing"]["categorical_features"]
+    indicators = [
+        f"{col}_was_missing"
+        for col in config["preprocessing"].get("mnar_indicator_sources", [])
+    ]
+
+    print(f"\nNumerical features ({len(numeric)}):")
+    print(", ".join(numeric))
+
+    print(f"\nCategorical features ({len(categorical)}):")
+    print(", ".join(categorical))
+
+    if indicators:
+        print(f"\nMissing indicators ({len(indicators)}):")
+        print(", ".join(indicators))
+
+    print(f"\nTotal configured input features: "
+      f"{len(numeric) + len(categorical) + len(indicators)}")
 
     cache_dir = tempfile.mkdtemp(prefix="pipeline_cache_")
     pipeline = build_pipeline(config["preprocessing"], config["model"], selection_config, memory=cache_dir, anomaly_config=config.get("anomaly_config"))
