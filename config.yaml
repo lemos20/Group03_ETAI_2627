@@ -19,7 +19,7 @@ test_set:
 
 cv:
   method: "expanding_window"  # sliding_window | expanding_window
-  n_splits: 18
+  n_splits: 6
   train_size: 2500  # Purchase rows per outer fold (sliding_window only)
   gap_days: 90
   validation_days: 90
