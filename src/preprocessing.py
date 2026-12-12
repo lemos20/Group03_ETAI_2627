@@ -99,7 +99,7 @@ def drop_duplicate_rows(df: pd.DataFrame, id_column: str = None) -> pd.DataFrame
 def split_features_target(df: pd.DataFrame, data_config: dict):
     """
     Returns (X, y, extras). `extras` holds the columns kept out of the features for auditing
-    (the sensitive attribute and COMPAS's own score). On label-free data `y` is None.
+    (sensitive attributes and purchase date). On label-free data `y` is None.
     """
     target = data_config["target"]
     sensitive_attr = data_config.get("sensitive_attr")
@@ -119,7 +119,6 @@ def split_features_target(df: pd.DataFrame, data_config: dict):
     extras_cols = [
         c for c in [
             *sensitive_cols,
-            "score_text",
             date_column
         ]
         if c in df.columns
