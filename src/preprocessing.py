@@ -96,16 +96,7 @@ def drop_duplicate_rows(df: pd.DataFrame, id_column: str = None) -> pd.DataFrame
     return out
 
 
-def add_missingness_indicators(df: pd.DataFrame, mnar_indicator_sources: list) -> pd.DataFrame:
-    """Adds a `<col>_was_missing` flag for each listed column, before it is imputed."""
-    out = df.copy()
-    for col in mnar_indicator_sources:
-        if col in out.columns:
-            out[f"{col}_was_missing"] = out[col].isna().astype(int)
-    return out
-
-
-def split_features_target(df: pd.DataFrame, data_config: dict, mnar_indicator_sources: list):
+def split_features_target(df: pd.DataFrame, data_config: dict):
     """
     Returns (X, y, extras). `extras` holds the columns kept out of the features for auditing
     (the sensitive attribute and COMPAS's own score). On label-free data `y` is None.
@@ -114,7 +105,6 @@ def split_features_target(df: pd.DataFrame, data_config: dict, mnar_indicator_so
     sensitive_attr = data_config.get("sensitive_attr")
     drop_columns = data_config.get("drop_columns", [])
 
-    df = add_missingness_indicators(df, mnar_indicator_sources)
     y = df[target] if target in df.columns else None
 
     if isinstance(sensitive_attr, list): # To avoid errors in case sensitive attributes is empty
@@ -301,16 +291,6 @@ def build_preprocessor(preprocessing_config: dict) -> ColumnTransformer:
         ("categorical", categorical_pipeline,
          preprocessing_config["categorical_features"]),
     ]
-
-    # Missingness indicators
-    indicator_cols = [
-        f"{c}_was_missing"
-        for c in preprocessing_config.get("mnar_indicator_sources", [])
-    ]
-
-    transformers.append(
-        ("indicators", "passthrough", indicator_cols)
-    )
 
     return ColumnTransformer(transformers)
 
@@ -572,7 +552,6 @@ def prepare_external_data(df: pd.DataFrame, config: dict):
     return split_features_target(
         clean,
         config["data"],
-        config["preprocessing"].get("mnar_indicator_sources", []),
     )
 
 

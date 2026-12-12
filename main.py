@@ -92,16 +92,11 @@ def main():
         date_col=config["data"]["date_column"],
     )
 
-    mnar_sources = config["preprocessing"].get(
-        "mnar_indicator_sources", []
-    )
-
     df_clean = add_engineered_features(df_clean, date_col=config["data"]["date_column"])
 
     X, y, extras = split_features_target(
         df_clean,
         config["data"],
-        mnar_sources
     )
 
     X_dev, X_test, y_dev, y_test, extras_dev, extras_test = (
