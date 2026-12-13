@@ -7,7 +7,12 @@ from sklearn.impute import SimpleImputer
 from sklearn.utils.validation import check_is_fitted
 
 def merge_regression_preprocessing(config):
-    """Apply regression overrides without changing classification settings."""
+    """Build regression preprocessing settings from the shared configuration.
+
+    Apply regression-specific overrides to a copy of the global settings.
+    Merge imputation options individually and replace feature lists entirely.
+    Leave the original classification configuration unchanged.
+    """
     result = deepcopy(config["preprocessing"])
     for key, value in config["regression"].get("preprocessing", {}).items():
         if key == "imputation":
@@ -17,7 +22,9 @@ def merge_regression_preprocessing(config):
     return result
 
 class RegressionAnomalyScore(TransformerMixin, BaseEstimator):
-    """Append a fitted anomaly score without removing rows or replacing NaNs."""
+    """Fit an anomaly detector and append its score as a new feature.
+    Preserve the original values and keep every row.
+    """
     def __init__(self, method="isolation_forest", n_neighbors=20, random_state=42):
         self.method = method
         self.n_neighbors = n_neighbors
@@ -52,7 +59,9 @@ class RegressionAnomalyScore(TransformerMixin, BaseEstimator):
         return np.append(np.asarray(names, dtype=object), "anomaly_score")
 
 def build_regression_preprocessor(config):
-    """Build an unfitted regression preprocessor using the shared feature lists."""
+    """Build the regression preprocessor using shared settings and regression
+    overrides. Exclude forbidden predictors and configure missing-value handling.
+    """
     reg = config["regression"]
     selected = reg["model"]["type"]
     prep = merge_regression_preprocessing(config)
@@ -84,7 +93,13 @@ def build_regression_preprocessor(config):
 
 
 def observed_regression_folds(full_folds, eligible):
-    """Filter observed returner targets after the full temporal split is built."""
+    """Filter existing temporal folds to eligible regression observations.
+
+    Keep only actual returners with observed spend targets.
+    Preserve the original temporal fold assignment.
+    Return positional training and validation indices, raising ValueError
+    if either part contains fewer than two eligible observations.
+    """
     result = []
     for number, (train, validation) in enumerate(full_folds, start=1):
         train = np.asarray(train, dtype=int)

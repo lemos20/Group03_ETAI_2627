@@ -7,18 +7,63 @@ from sklearn.base import BaseEstimator
 from sklearn.feature_selection import SelectorMixin
 from sklearn.utils.validation import check_is_fitted
 from copy import deepcopy
-from sklearn.ensemble import GradientBoostingRegressor, RandomForestRegressor, HistGradientBoostingRegressor
-from sklearn.linear_model import Lasso, Ridge
+from sklearn.ensemble import (
+    AdaBoostRegressor,
+    BaggingRegressor,
+    GradientBoostingRegressor,
+    RandomForestRegressor,
+    HistGradientBoostingRegressor,
+)
+from sklearn.linear_model import Lasso, LinearRegression
+from sklearn.random_projection import SparseRandomProjection
+from sklearn.tree import DecisionTreeRegressor
 from sklearn.impute import SimpleImputer
 from sklearn.preprocessing import StandardScaler
 from sklearn.compose import TransformedTargetRegressor
+from xgboost import XGBRegressor
 from src.regression_preprocessing import build_regression_preprocessor, RegressionAnomalyScore
 
+
+def oblique_random_forest_regression(
+    n_estimators=100, n_components=10, density="auto",
+    random_state=None, n_jobs=None, **tree_params
+):
+    """Bag projected regression trees, matching the custom classifier design."""
+    tree_params.setdefault("max_features", "sqrt")
+    estimator = Pipeline([
+        ("project", SparseRandomProjection(
+            n_components=n_components, density=density,
+            random_state=random_state,
+        )),
+        ("tree", DecisionTreeRegressor(
+            random_state=random_state, **tree_params
+        )),
+    ])
+    return BaggingRegressor(
+        estimator=estimator, n_estimators=n_estimators,
+        random_state=random_state, n_jobs=n_jobs,
+    )
+
+
+def adaboost_regression(max_depth=3, random_state=None, **params):
+    """AdaBoost.R2 over shallow regression trees."""
+    return AdaBoostRegressor(
+        estimator=DecisionTreeRegressor(
+            max_depth=max_depth, random_state=random_state,
+        ),
+        random_state=random_state, **params,
+    )
+
+
 _REGRESSORS = {
-    "ridge": Ridge,
+    "linear_regression": LinearRegression,
+    "decision_tree": DecisionTreeRegressor,
     "random_forest": RandomForestRegressor,
+    "oblique_random_forest": oblique_random_forest_regression,
+    "adaboost": adaboost_regression,
     "gradient_boosting": GradientBoostingRegressor,
     "hist_gradient_boosting": HistGradientBoostingRegressor,
+    "xgboost": XGBRegressor,
 }
 
 def build_regression_model(model_config):

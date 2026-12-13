@@ -364,6 +364,7 @@ def add_engineered_features(
     denom_gap = out["prior_mean_gap_days"].where(
         out["prior_mean_gap_days"] > 0
     )
+
     out["recency_ratio"] = (
         out["days_since_previous_purchase"] / denom_gap
     )
@@ -372,6 +373,7 @@ def add_engineered_features(
     previous_spend = (
         out["spend_180d"] - out["spend_90d"]
     ).clip(lower=0)
+
     out["spend_trend"] = (
         (out["spend_90d"] - previous_spend)
         / (previous_spend.abs() + 1.0)
@@ -381,6 +383,7 @@ def add_engineered_features(
     previous_count = (
         out["purchase_count_180d"] - out["purchase_count_90d"]
     ).clip(lower=0)
+
     out["frequency_trend"] = (
         (out["purchase_count_90d"] - previous_count)
         / (previous_count.abs() + 1.0)
@@ -390,6 +393,58 @@ def add_engineered_features(
     dt = pd.to_datetime(out[date_col], errors="coerce")
     out["purchase_month"] = dt.dt.month
     out["purchase_weekday"] = dt.dt.dayofweek
+
+    # Relative purchase interval variability
+    out["gap_cv"] = (
+        out["prior_std_gap_days"]
+        / denom_gap
+    )
+
+    # Relative historical purchase value variability
+    out["purchase_value_cv"] = (
+        out["prior_std_purchase_value"]
+        / out["prior_mean_purchase_value"].where(
+            out["prior_mean_purchase_value"] > 0
+        )
+    )
+
+    # Historical monthly purchase frequency
+    out["frequency_per_30d"] = (
+        30 * out["prior_purchase_count"]
+        / out["customer_tenure_days"].where(
+            out["customer_tenure_days"] > 0
+        )
+    )
+
+    # Relative discount
+    out["discount_rate"] = (
+        out["Total Desc_ Global"] + out["Total Desc_ Linha"]
+    ) / out["Total Bruto"].where(
+        out["Total Bruto"] > 0
+    )
+
+    # Relative commercial margin
+    out["margin_rate"] = (
+        out["Total Liquido"] - out["Custo"]
+    ) / out["Total Liquido"].where(
+        out["Total Liquido"] > 0
+    )
+
+    # Recent purchase frequency concentration
+    out["recent_frequency_share"] = (
+        out["purchase_count_90d"]
+        / out["purchase_count_365d"].where(
+            out["purchase_count_365d"] > 0
+        )
+    )
+
+    # Recent spending concentration
+    out["recent_spend_share"] = (
+        out["spend_90d"]
+        / out["spend_365d"].where(
+            out["spend_365d"] > 0
+        )
+    )
 
     return out
 
@@ -429,3 +484,11 @@ def build_submission(df: pd.DataFrame, predictions, config: dict) -> pd.DataFram
         id_column: df[id_column].to_numpy(),
         config["data"]["target"]: values.astype(int),
     })
+
+
+
+
+
+
+
+
