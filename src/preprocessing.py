@@ -20,7 +20,8 @@ from sklearn.impute import KNNImputer
 from sklearn.experimental import enable_iterative_imputer
 from sklearn.impute import IterativeImputer
 from sklearn.ensemble import RandomForestRegressor
-
+from src.data import prepare_transaction_features
+from src.customer_enrichment import enrich_with_customers
 from sklearn.base import TransformerMixin, BaseEstimator
 from sklearn.ensemble import IsolationForest
 from sklearn.neighbors import LocalOutlierFactor
@@ -107,16 +108,16 @@ def add_missingness_indicators(df: pd.DataFrame, mnar_indicator_sources: list) -
     return out
 
 
-def split_features_target(df: pd.DataFrame, data_config: dict, mnar_indicator_sources: list):
+def split_features_target(df: pd.DataFrame, data_config: dict, mnar_indicator_sources: list = None):
     """
     Returns (X, y, extras). `extras` holds the columns kept out of the features for auditing
-    (the sensitive attribute and COMPAS's own score). On label-free data `y` is None.
+    (sensitive attributes and purchase date). On label-free data `y` is None.
     """
     target = data_config["target"]
     sensitive_attr = data_config.get("sensitive_attr")
     drop_columns = data_config.get("drop_columns", [])
 
-    df = add_missingness_indicators(df, mnar_indicator_sources)
+    df = add_missingness_indicators(df, mnar_indicator_sources or [])
     y = df[target] if target in df.columns else None
 
     if isinstance(sensitive_attr, list): # To avoid errors in case sensitive attributes is empty
@@ -131,7 +132,6 @@ def split_features_target(df: pd.DataFrame, data_config: dict, mnar_indicator_so
     extras_cols = [
         c for c in [
             *sensitive_cols,
-            "score_text",
             date_column
         ]
         if c in df.columns
@@ -140,6 +140,7 @@ def split_features_target(df: pd.DataFrame, data_config: dict, mnar_indicator_so
     extras = df[extras_cols].copy() if extras_cols else None
 
     always_drop = set(drop_columns) | {target} | set(sensitive_cols)
+    always_drop -= {"customer_id", date_column}
     feature_cols = [c for c in df.columns if c not in always_drop]
     return df[feature_cols], y, extras
 
@@ -163,6 +164,61 @@ _NUMERIC_IMPUTERS = {
                                         random_state=seed, n_jobs=-1),
         max_iter=cfg.get("max_iter", 10), random_state=seed),
 }
+
+class HistoricalRepeatFeatures(TransformerMixin, BaseEstimator):
+    """Use only fitted training labels strictly mature before each query date."""
+
+    def __init__(self, alpha=2, horizon_days=90):
+        self.alpha = alpha
+        self.horizon_days = horizon_days
+
+    def fit(self, X, y):
+        if self.alpha < 0 or self.horizon_days < 90:
+            raise ValueError("Invalid historical repeat configuration.")
+        history = X[["customer_id", "purchase_date"]].copy()
+        history["purchase_date"] = pd.to_datetime(history["purchase_date"], errors="coerce")
+        history["target"] = np.asarray(y)
+        history = history.dropna(subset=["customer_id", "purchase_date", "target"])
+        history["available_date"] = history["purchase_date"] + pd.Timedelta(days=self.horizon_days)
+        history = history.sort_values("available_date")
+        self.global_dates_ = history["available_date"].to_numpy(dtype="datetime64[ns]")
+        self.global_sums_ = np.cumsum(history["target"].to_numpy(dtype=float))
+        self.customer_history_ = {
+            customer: (group["available_date"].to_numpy(dtype="datetime64[ns]"),
+                       np.cumsum(group["target"].to_numpy(dtype=float)))
+            for customer, group in history.groupby("customer_id")
+        }
+        self.feature_names_in_ = np.asarray(X.columns, dtype=object)
+        return self
+
+    def transform(self, X):
+        out = X.copy()
+        dates = pd.to_datetime(out["purchase_date"], errors="coerce").to_numpy(dtype="datetime64[ns]")
+        counts = np.zeros(len(out), dtype=int)
+        rates = np.full(len(out), 0.5)
+        for i, (customer, date) in enumerate(zip(out["customer_id"], dates)):
+            if np.isnat(date):
+                continue
+            k = np.searchsorted(self.global_dates_, date, side="left")
+            prior = self.global_sums_[k - 1] / k if k else 0.5
+            n, s = 0, 0.0
+            if pd.notna(customer) and customer in self.customer_history_:
+                customer_dates, customer_sums = self.customer_history_[customer]
+                n = np.searchsorted(customer_dates, date, side="left")
+                if n:
+                    s = customer_sums[n - 1]
+            counts[i] = n
+            rates[i] = (s + self.alpha * prior) / (n + self.alpha) if n + self.alpha else prior
+        out["historical_repeat_count"] = counts
+        out["historical_repeat_rate_smoothed"] = rates
+        return out
+
+    def get_feature_names_out(self, input_features=None):
+        if input_features is None:
+            input_features = self.feature_names_in_
+        return np.append(np.asarray(input_features, dtype=object),
+                         ["historical_repeat_count", "historical_repeat_rate_smoothed"])
+
 
 class AnomalyScore(TransformerMixin, BaseEstimator):
     """
@@ -208,34 +264,85 @@ class AnomalyScore(TransformerMixin, BaseEstimator):
 
 def build_preprocessor(preprocessing_config: dict) -> ColumnTransformer:
     """
-    Builds the unfitted ColumnTransformer described by `preprocessing_config`: scaling and
-    imputation for numeric columns (scaled first, so distance-based imputers compare columns
-    on one scale; scalers ignore NaN when fitting), imputation and encoding for categorical
-    ones, and the missingness flags passed through. Every encoder tolerates unseen categories.
+    Build preprocessing with a default encoder and optional grouped overrides.
     """
     imputation = preprocessing_config.get("imputation", {})
     scaler_factory = _SCALERS[preprocessing_config["scaler"]]
     scaler = scaler_factory() if callable(scaler_factory) else scaler_factory
-    encoder = _ENCODERS[preprocessing_config["encoder"]](preprocessing_config.get("random_state"))
+
+    encoder_name = preprocessing_config["encoder"]
+    seed = preprocessing_config.get("random_state")
+    if encoder_name not in _ENCODERS:
+        raise ValueError(f"Unknown encoder: {encoder_name}. Options: {list(_ENCODERS)}")
+
     numeric_strategy = imputation.get("numeric_strategy", "median")
+
     if numeric_strategy not in _NUMERIC_IMPUTERS:
-        raise ValueError(f"Unknown numeric_strategy: {numeric_strategy}. Options: {list(_NUMERIC_IMPUTERS)}")
+        raise ValueError(
+            f"Unknown numeric_strategy: {numeric_strategy}. "
+            f"Options: {list(_NUMERIC_IMPUTERS)}"
+        )
 
     numeric_pipeline = Pipeline([
         ("scale", scaler),
-        ("impute", _NUMERIC_IMPUTERS[numeric_strategy](imputation, preprocessing_config.get("random_state"))),
+        ("impute", _NUMERIC_IMPUTERS[numeric_strategy](imputation, seed)),
     ])
-    categorical_pipeline = Pipeline([
-        ("impute", SimpleImputer(strategy=imputation.get("categorical_strategy", "most_frequent"))),
-        ("encode", encoder),
-    ])
-    indicator_cols = [f"{c}_was_missing" for c in preprocessing_config.get("mnar_indicator_sources", [])]
 
-    return ColumnTransformer([
+    categorical_strategy = imputation.get(
+        "categorical_strategy", "most_frequent"
+    )
+
+    categorical_features = preprocessing_config["categorical_features"]
+    overrides = {}
+    for name, columns in (preprocessing_config.get("encoder_overrides") or {}).items():
+        if name not in _ENCODERS:
+            raise ValueError(f"Unknown encoder: {name}. Options: {list(_ENCODERS)}")
+        if not isinstance(columns, list):
+            raise ValueError(f"encoder_overrides.{name} must be a list.")
+        for col in columns:
+            if col not in categorical_features:
+                raise ValueError(f"Encoder override for unconfigured categorical feature: {col}")
+            if col in overrides:
+                raise ValueError(f"Multiple encoder overrides for feature: {col}")
+            overrides[col] = name
+
+    groups = {}
+    for col in categorical_features:
+        groups.setdefault(overrides.get(col, encoder_name), []).append(col)
+
+    transformers = [
         ("numeric", numeric_pipeline, preprocessing_config["numeric_features"]),
-        ("categorical", categorical_pipeline, preprocessing_config["categorical_features"]),
-        ("indicators", "passthrough", indicator_cols),
-    ])
+    ]
+
+    for name, columns in groups.items():
+        encoder = _ENCODERS[name](seed)
+        imputer = SimpleImputer(strategy=categorical_strategy)
+
+        if name == "count":
+            # CountEncoder must also encode numeric categorical columns.
+            imputer = SimpleImputer(
+                strategy=categorical_strategy, keep_empty_features=True
+            ).set_output(transform="pandas")
+            encoder.set_params(cols=columns)
+
+        categorical_pipeline = Pipeline([
+            ("impute", imputer),
+            ("encode", encoder),
+        ])
+        transformer_name = "categorical" if name == encoder_name else f"categorical_{name}"
+        transformers.append((transformer_name, categorical_pipeline, columns))
+
+    # Missingness indicators
+    indicator_cols = [
+        f"{c}_was_missing"
+        for c in preprocessing_config.get("mnar_indicator_sources", [])
+    ]
+
+    transformers.append(
+        ("indicators", "passthrough", indicator_cols)
+    )
+
+    return ColumnTransformer(transformers)
 
 def split_dev_test(X, y, extras, config):
     """Reserve a temporal holdout; only mature training labels are eligible."""
@@ -364,6 +471,7 @@ def add_engineered_features(
     denom_gap = out["prior_mean_gap_days"].where(
         out["prior_mean_gap_days"] > 0
     )
+
     out["recency_ratio"] = (
         out["days_since_previous_purchase"] / denom_gap
     )
@@ -372,6 +480,7 @@ def add_engineered_features(
     previous_spend = (
         out["spend_180d"] - out["spend_90d"]
     ).clip(lower=0)
+
     out["spend_trend"] = (
         (out["spend_90d"] - previous_spend)
         / (previous_spend.abs() + 1.0)
@@ -381,6 +490,7 @@ def add_engineered_features(
     previous_count = (
         out["purchase_count_180d"] - out["purchase_count_90d"]
     ).clip(lower=0)
+
     out["frequency_trend"] = (
         (out["purchase_count_90d"] - previous_count)
         / (previous_count.abs() + 1.0)
@@ -390,6 +500,58 @@ def add_engineered_features(
     dt = pd.to_datetime(out[date_col], errors="coerce")
     out["purchase_month"] = dt.dt.month
     out["purchase_weekday"] = dt.dt.dayofweek
+
+    # Relative purchase interval variability
+    out["gap_cv"] = (
+        out["prior_std_gap_days"]
+        / denom_gap
+    )
+
+    # Relative historical purchase value variability
+    out["purchase_value_cv"] = (
+        out["prior_std_purchase_value"]
+        / out["prior_mean_purchase_value"].where(
+            out["prior_mean_purchase_value"] > 0
+        )
+    )
+
+    # Historical monthly purchase frequency
+    out["frequency_per_30d"] = (
+        30 * out["prior_purchase_count"]
+        / out["customer_tenure_days"].where(
+            out["customer_tenure_days"] > 0
+        )
+    )
+
+    # Relative discount
+    out["discount_rate"] = (
+        out["Total Desc_ Global"] + out["Total Desc_ Linha"]
+    ) / out["Total Bruto"].where(
+        out["Total Bruto"] > 0
+    )
+
+    # Relative commercial margin
+    out["margin_rate"] = (
+        out["Total Liquido"] - out["Custo"]
+    ) / out["Total Liquido"].where(
+        out["Total Liquido"] > 0
+    )
+
+    # Recent purchase frequency concentration
+    out["recent_frequency_share"] = (
+        out["purchase_count_90d"]
+        / out["purchase_count_365d"].where(
+            out["purchase_count_365d"] > 0
+        )
+    )
+
+    # Recent spending concentration
+    out["recent_spend_share"] = (
+        out["spend_90d"]
+        / out["spend_365d"].where(
+            out["spend_365d"] > 0
+        )
+    )
 
     return out
 

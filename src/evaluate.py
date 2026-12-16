@@ -96,18 +96,21 @@ def oof_classification_report(y_true, oof_proba, threshold: float = 0.5, *, pred
             f"{cm.to_string()}\n\n{classification_report(y_true, y_pred, zero_division=0)}")
 
 
-def fairness_report(y_true, oof_proba, extras: pd.DataFrame, sensitive_attr: str = "race",
+def fairness_report(y_true, oof_proba, extras: pd.DataFrame, sensitive_attr: str | list | None = None,
                     threshold: float = 0.5, *, predictions=None) -> str:
     """
-    False positive rate (share of people who did not reoffend but were predicted to) per
-    group of `sensitive_attr`, for the model's out-of-fold predictions and for COMPAS's own
-    score (`score_text` other than "Low" counts as predicted to reoffend), on the same rows.
+    False positive rate by sensitive attribute for the model's predictions.
     Rows with an unknown group are reported as "unknown". A simple check, not a full audit.
     """
+    y_true_original, oof_proba_original = y_true, oof_proba
     valid = np.isfinite(oof_proba)
 
     y_true = np.asarray(y_true)[valid]
     oof_proba = oof_proba[valid]
+    if isinstance(sensitive_attr, list):
+        if not sensitive_attr:
+            return "Fairness report skipped (no sensitive_attr configured)."
+        return "\n\n".join(fairness_report(y_true_original, oof_proba_original, extras, attr, threshold, predictions=predictions) for attr in sensitive_attr)
     if extras is None or not sensitive_attr or sensitive_attr not in extras.columns:
         return "Fairness report skipped (no sensitive_attr configured)."
     extras = extras.iloc[np.flatnonzero(valid)].copy()
@@ -118,13 +121,10 @@ def fairness_report(y_true, oof_proba, extras: pd.DataFrame, sensitive_attr: str
     df["y_pred_model"] = ((oof_proba >= threshold).astype(int) if predictions is None
                           else np.asarray(predictions)[valid].astype(int))
     predictors = [("Our model", "y_pred_model")]
-    if "score_text" in df.columns:
-        df["y_pred_compas"] = (df["score_text"] != "Low").astype(int)
-        predictors.append(("COMPAS's own score", "y_pred_compas"))
 
     lines = [
-        f"False positive rate by {sensitive_attr} (development set, out-of-fold)",
-        "(share of people who did NOT reoffend, but were predicted to)",
+        f"False positive rate by {sensitive_attr} (evaluated rows)",
+        "(share of actual negatives predicted as positive)",
         "",
     ]
     for label, col in predictors:
@@ -134,7 +134,7 @@ def fairness_report(y_true, oof_proba, extras: pd.DataFrame, sensitive_attr: str
             if len(negatives) == 0:
                 continue
             fpr = (negatives[col] == 1).mean()
-            lines.append(f"    {group:<20s} FPR = {fpr:.2f}  (n={len(negatives)})")
+            lines.append(f"    {str(group):<20s} FPR = {fpr:.2f}  (n={len(negatives)})")
         lines.append("")
     return "\n".join(lines)
 

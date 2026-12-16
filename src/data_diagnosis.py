@@ -68,7 +68,7 @@ def flag_invalid_values(df: pd.DataFrame, rules: dict) -> pd.DataFrame:
     """
     Applies a dict of {column: {"min": ..., "max": ...}} domain rules (either bound is
     optional) and converts violations to NaN **in place** on `df`. An "impossible but
-    not missing" value (an age of -3, a COMPAS decile score of 15) counts as missing
+    not missing" value (such as a negative purchase count) counts as missing
     once this runs -- `.isna()` alone would never have caught it.
 
     Returns a small report: how many violations were found per column.

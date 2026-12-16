@@ -152,9 +152,22 @@ def main():
     val_summary = (f"{val_sizes[0]:,}" if min(val_sizes) == max(val_sizes)
                    else f"{min(val_sizes):,}-{max(val_sizes):,}")
     print(f"  Train/fold: {train_summary} | Val/fold: {val_summary} | Min observed gap: {min_gap}d")
-    print(f"  Encoder: {config['preprocessing']['encoder']} | "
+    encoder_default = config["preprocessing"]["encoder"]
+    encoder_overrides = {
+        name: columns
+        for name, columns in (config["preprocessing"].get("encoder_overrides") or {}).items()
+        if columns
+    }
+    encoder_display = (
+        " + ".join(dict.fromkeys([encoder_default, *encoder_overrides]))
+        if encoder_overrides else encoder_default
+    )
+
+    print(f"  Encoder: {encoder_display} | "
           f"Scaler: {config['preprocessing']['scaler']} | "
           f"Imputation: {config['preprocessing']['imputation']['numeric_strategy']}")
+    if encoder_overrides:
+        print(f"  Encoder overrides: {encoder_overrides}")
     selection_summary = (f"on (min_votes={selection_config.get('min_votes', 2)})"
                          if selection_enabled else "off")
     print(f"  Selection: {selection_summary} | Anomaly: {anomaly_method} | "
@@ -299,7 +312,8 @@ def main():
                           for t, v in cv]))
     row = {"decision_threshold": final_threshold, "feature_selection": selection_enabled, "min_votes": final_votes,
            "n_features": len(feature_names), "cv_signature": cv_signature, "run": run, "data": config["data"]["path"], "model": model_type, "tuned": tuning_enabled,
-           "encoder": config["preprocessing"]["encoder"], "scaler": config["preprocessing"]["scaler"],
+           "encoder": encoder_display, "encoder_default": encoder_default,
+           "encoder_overrides": str(encoder_overrides), "scaler": config["preprocessing"]["scaler"],
            "params": str(config["model"].get("params")), "tuned_params": str(study.best_params) if tuning_enabled else "",
            "metric": selection_metric, "mean": final_scores["validation"].mean(),
            "std": final_scores["validation"].std(ddof=1), "untuned": untuned, "floor": floor, "imputation": config["preprocessing"]["imputation"]["numeric_strategy"], "anomaly": anomaly_method,
@@ -352,7 +366,8 @@ def main():
                                    initial_indent="  ", subsequent_indent="  "))
 
         # Show the historical configured parameters and Optuna overrides inline.
-        for label, key in (("Params", "params"), ("Optuna overrides", "tuned_params")):
+        for label, key in (("Encoder overrides", "encoder_overrides"),
+                           ("Params", "params"), ("Optuna overrides", "tuned_params")):
             stored = best.get(key)
             if pd.isna(stored) or not str(stored).strip():
                 if key == "params":
@@ -363,7 +378,7 @@ def main():
             except (ValueError, SyntaxError):
                 params = None
             if isinstance(params, dict):
-                if not params and key == "tuned_params":
+                if not params and key in ("tuned_params", "encoder_overrides"):
                     continue
                 text = ", ".join(f"{name}={value!r}" for name, value in params.items()) or "(none configured)"
             else:
