@@ -147,7 +147,11 @@ def main():
     val_summary = (f"{val_sizes[0]:,}" if min(val_sizes) == max(val_sizes)
                    else f"{min(val_sizes):,}-{max(val_sizes):,}")
     print(f"  Train/fold: {train_summary} | Val/fold: {val_summary} | Min observed gap: {min_gap}d")
-    print(f"  Encoder: {config['preprocessing']['encoder']} | "
+    encoder = config["preprocessing"]["encoder"]
+    overrides = config["preprocessing"].get("encoder_overrides") or {}
+    encoder_display = f"{encoder} + {overrides}" if overrides else encoder
+
+    print(f"  Encoder: {encoder_display} | "
           f"Scaler: {config['preprocessing']['scaler']} | "
           f"Imputation: {config['preprocessing']['imputation']['numeric_strategy']}")
     selection_summary = (f"on (min_votes={selection_config.get('min_votes', 2)})"
@@ -294,7 +298,7 @@ def main():
                           for t, v in cv]))
     row = {"decision_threshold": final_threshold, "feature_selection": selection_enabled, "min_votes": final_votes,
            "n_features": len(feature_names), "cv_signature": cv_signature, "run": run, "data": config["data"]["path"], "model": model_type, "tuned": tuning_enabled,
-           "encoder": config["preprocessing"]["encoder"], "scaler": config["preprocessing"]["scaler"],
+           "encoder": encoder_display, "scaler": config["preprocessing"]["scaler"],
            "params": str(config["model"].get("params")), "tuned_params": str(study.best_params) if tuning_enabled else "",
            "metric": selection_metric, "mean": final_scores["validation"].mean(),
            "std": final_scores["validation"].std(ddof=1), "untuned": untuned, "floor": floor, "imputation": config["preprocessing"]["imputation"]["numeric_strategy"], "anomaly": anomaly_method,
