@@ -57,6 +57,7 @@ preprocessing:
   imputation:
     numeric_strategy: "knn"
     categorical_strategy: "most_frequent"
+  mnar_indicator_sources: []  # Columns for binary missingness flags before imputation.
   
   historical_repeat:
     enabled: true
