@@ -3,12 +3,13 @@ import os
 from ast import literal_eval
 from textwrap import fill
 import pandas as pd
+import yaml
 
 
 def save_run(results_dir: str, run: str, config: dict, report_text: str) -> str:
     """
-    Writes the run's settings and full report to `results_dir/run_<run>.txt` (the folder is
-    created if needed) and returns the path.
+    Writes the run's settings, full report and effective YAML configuration to
+    `results_dir/run_<run>.txt` (creating the folder if needed) and returns the path.
     """
     os.makedirs(results_dir, exist_ok=True)
     path = os.path.join(results_dir, f"run_{run}.txt")
@@ -49,8 +50,17 @@ def save_run(results_dir: str, run: str, config: dict, report_text: str) -> str:
         + "=" * 60 + "\n\n"
     )
 
-    with open(path, "w") as f:
-        f.write(header + report_text)
+    settings = yaml.safe_dump(config, sort_keys=False, allow_unicode=True)
+
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(
+            header
+            + report_text
+            + "\n\n"
+            + "=" * 70
+            + "\nEffective configuration (YAML):\n\n"
+            + settings
+        )
     return path
 
 def save_scores(path: str, row: dict) -> pd.DataFrame:
