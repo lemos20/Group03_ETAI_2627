@@ -6,7 +6,11 @@ def enrich_with_customers(
     join_config: dict,
     date_col: str,
 ) -> pd.DataFrame:
-    """Left-join selected customer attributes onto transaction rows without leaking future info."""
+    """Left-join selected customer attributes and derive tenure at the purchase year.
+
+    The customer table is not time-versioned here; callers must ensure its attributes
+    were available at the relevant purchase date.
+    """
     if not join_config["enabled"]:
         return df
 

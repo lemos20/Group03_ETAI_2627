@@ -1,10 +1,11 @@
 """
-Entry point: `python main.py`.
+Classification training entry point: `python main.py [config.yaml]`.
 
-load config -> load and clean data -> drop duplicate rows (training only) -> features/target
--> lock the test set -> cross-validate the pipeline on the development set
--> [if tuning is enabled: nested CV of the tuning procedure, then tuning on all development rows]
--> out-of-fold classification and fairness reports -> refit on all development rows -> save the report
+Load and clean training data, enrich customers and create features. Reserve an optional
+temporal holdout and cross-validate on the development set. If enabled, run nested CV
+and tune on all development rows. Report out-of-fold metrics, refit the final pipeline,
+evaluate the optional holdout, and generate the optional external submission. Save the
+run report, scoreboard and fitted model artifact.
 """
 from contextlib import redirect_stdout
 from io import StringIO

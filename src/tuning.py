@@ -3,8 +3,9 @@ Hyperparameter tuning with Optuna, and nested cross-validation.
 
 Tuning uses the development set only, and scores every candidate by cross-validation of the
 whole pipeline on the same folds. The best trial's score is the maximum of many noisy scores,
-so it is optimistic; the honest estimate of "tune, then refit" comes from
-`nested_cross_validate`.
+so it is optimistic; `nested_cross_validate` evaluates the tuning procedure on outer
+folds not used by the inner search. Repeated manual selection using outer scores can
+still bias the final performance estimate.
 """
 import numpy as np
 import optuna
@@ -34,7 +35,7 @@ def tune_pipeline(pipeline, X, y, cv, scorer, search_space: dict, n_trials: int,
         CV score over `cv` with `scorer` (the selection metric).
     
         Returns (best_pipeline, study): an unfitted copy of `pipeline` with the best trial's
-        hyperparameters, and the study with every trial (mean score and fold std).
+        hyperparameters, and the in-memory study with trial scores and fold standard deviations.
     """
 
     def objective(trial):

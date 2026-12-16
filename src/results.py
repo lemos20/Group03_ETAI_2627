@@ -1,4 +1,4 @@
-"""Saving each run's report to disk."""
+"""Run reports, scoreboard persistence and cleaning audit formatting."""
 import os
 from ast import literal_eval
 from textwrap import fill
