@@ -14,7 +14,7 @@ from sklearn.impute import SimpleImputer
 from sklearn.preprocessing import (
     OneHotEncoder, OrdinalEncoder, StandardScaler, MinMaxScaler, RobustScaler,
 )
-from category_encoders import CountEncoder
+from category_encoders import CountEncoder, BinaryEncoder
 from sklearn.impute import KNNImputer
 from sklearn.experimental import enable_iterative_imputer
 from sklearn.impute import IterativeImputer
@@ -153,6 +153,7 @@ _ENCODERS = {
     "ordinal": lambda seed: OrdinalEncoder(handle_unknown="use_encoded_value", unknown_value=-1),
     "count": lambda seed: CountEncoder(handle_unknown=0, handle_missing=0),
     "target": lambda seed: TemporalTargetEncoder(),
+    "binary": lambda seed: BinaryEncoder(handle_unknown="value", handle_missing="value"),
 }
 
 _NUMERIC_IMPUTERS = {
@@ -390,8 +391,8 @@ def build_preprocessor(preprocessing_config: dict, prediction_horizon_days=90,
 
         imputer = SimpleImputer(strategy=categorical_strategy)
 
-        if name == "count":
-            # CountEncoder must also encode numeric categorical columns.
+        if name in ("count", "binary"):
+            # Encode numeric categorical columns too, preserving column names.
             imputer = SimpleImputer(
                 strategy=categorical_strategy, keep_empty_features=True
             ).set_output(transform="pandas")

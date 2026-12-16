@@ -54,7 +54,8 @@ preprocessing:
     onehot: []
     ordinal: []
     count: []
-    target:  # Temporal target encoding; only labels mature before the purchase date.
+    target: []  # Temporal target encoding; only labels mature before the purchase date.
+    binary:
       - "company_name"
       - "commercial_region"
       - "payment_type"
