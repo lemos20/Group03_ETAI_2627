@@ -59,6 +59,12 @@ preprocessing:
       - "company_name"
       - "commercial_region"
       - "payment_type"
+    cyclical:
+      - "purchase_month"
+      - "purchase_weekday"
+  cyclical_periods:
+    purchase_month: 12
+    purchase_weekday: 7
   target_encoding:
     alpha: 10.0  # Smoothing strength towards the date-specific global repeat rate.
   scaler: "none"
