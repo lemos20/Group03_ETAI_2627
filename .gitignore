@@ -1,4 +1,6 @@
 /models
 /results
-/src/__pycache__
+__pycache__/
 /.venv
+*.py[cod]
+.DS_Store

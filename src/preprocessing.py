@@ -26,9 +26,6 @@ from sklearn.base import TransformerMixin, BaseEstimator
 from sklearn.ensemble import IsolationForest
 from sklearn.neighbors import LocalOutlierFactor
 
-from src.data import prepare_transaction_features
-from src.customer_enrichment import enrich_with_customers
-
 
 def flag_invalid_values(df: pd.DataFrame, rules: dict) -> pd.DataFrame:
     """
