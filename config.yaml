@@ -47,6 +47,7 @@ customer_join:
     - "customer_since_year"
 
 preprocessing:
+  random_state: 42  # Seed for stochastic encoders and imputers.
   encoder: "onehot"  # Default for categorical features without an override.
   encoder_overrides:
     onehot: []
