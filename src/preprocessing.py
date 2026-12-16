@@ -1,10 +1,10 @@
 """
-Preprocessing: rule-based cleaning, training-only de-duplication, the feature/target split,
-the leak-safe preprocessor and the development/test split.
+Rule-based cleaning, feature engineering, target separation and temporal splitting.
 
-`clean_dataset` and `split_features_target` learn nothing from the data, so they are safe on
-any rows, including label-free data to predict. Everything learned from data (imputation,
-encoding, scaling) lives in `build_preprocessor`, inside the model Pipeline.
+Row-local transformations are shared by training and external preparation. Learned
+scaling, imputation and encoding are fitted inside the model pipeline, alongside
+optional historical repeat features, anomaly scoring and feature selection. Temporal
+splits enforce a gap covering the prediction horizon.
 """
 import numpy as np
 import pandas as pd
@@ -25,9 +25,6 @@ from src.customer_enrichment import enrich_with_customers
 from sklearn.base import TransformerMixin, BaseEstimator
 from sklearn.ensemble import IsolationForest
 from sklearn.neighbors import LocalOutlierFactor
-
-from src.data import prepare_transaction_features
-from src.customer_enrichment import enrich_with_customers
 
 
 def flag_invalid_values(df: pd.DataFrame, rules: dict) -> pd.DataFrame:
@@ -110,8 +107,12 @@ def add_missingness_indicators(df: pd.DataFrame, mnar_indicator_sources: list) -
 
 def split_features_target(df: pd.DataFrame, data_config: dict, mnar_indicator_sources: list = None):
     """
-    Returns (X, y, extras). `extras` holds the columns kept out of the features for auditing
-    (sensitive attributes and purchase date). On label-free data `y` is None.
+    Add configured missingness flags and return (X, y, extras).
+
+    Exclude the target, configured drop columns and sensitive attributes from X, except
+    customer_id and the date column, which are retained for historical feature generation.
+    The preprocessor selects the actual model inputs. extras contains available sensitive
+    attributes and purchase dates for auditing and splitting. y is None on label-free data.
     """
     target = data_config["target"]
     sensitive_attr = data_config.get("sensitive_attr")
@@ -264,7 +265,11 @@ class AnomalyScore(TransformerMixin, BaseEstimator):
 
 def build_preprocessor(preprocessing_config: dict) -> ColumnTransformer:
     """
-    Build preprocessing with a default encoder and optional grouped overrides.
+    Build an unfitted ColumnTransformer using the configured feature lists.
+
+    Numeric inputs are scaled before imputation; categorical inputs are imputed before
+    encoding, using a default encoder and optional grouped overrides. Missingness flags
+    pass through unchanged. Unlisted columns are dropped from the model input.
     """
     imputation = preprocessing_config.get("imputation", {})
     scaler_factory = _SCALERS[preprocessing_config["scaler"]]
@@ -345,7 +350,7 @@ def build_preprocessor(preprocessing_config: dict) -> ColumnTransformer:
     return ColumnTransformer(transformers)
 
 def split_dev_test(X, y, extras, config):
-    """Reserve a temporal holdout; only mature training labels are eligible."""
+    """Return development and optional temporal holdout sets, respecting label maturity and the configured gap."""
     test_config = config.get("test_set") or {}
     if not test_config.get("enabled", True):
         date_column = config["data"]["date_column"]

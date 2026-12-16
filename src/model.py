@@ -71,7 +71,11 @@ class ThresholdPipeline(Pipeline):
 
 def build_pipeline(preprocessing_config: dict, model_config: dict, selection_config: dict = None,
                    memory=None, anomaly_config: dict = None) -> Pipeline:
-    """Fit all learned preprocessing steps inside each training fold."""
+    """Construct an unfitted classification pipeline with optional historical features,
+    anomaly scoring, feature selection and a configurable decision threshold.
+
+    Learned steps are fitted on the training rows during cross-validation or final refit.
+    """
     steps = []
     historical_config = preprocessing_config.get("historical_repeat", {})
     if historical_config.get("enabled", False):

@@ -1,15 +1,14 @@
 """
-Entry point: `python main.py`.
+Classification training entry point: `python main.py [config.yaml]`.
 
-load config -> load and clean data -> drop duplicate rows (training only) -> features/target
--> lock the test set -> cross-validate the pipeline on the development set
--> [if tuning is enabled: nested CV of the tuning procedure, then tuning on all development rows]
--> out-of-fold classification and fairness reports -> refit on all development rows -> save the report
+Load and clean training data, enrich customers and create features. Reserve an optional
+temporal holdout and cross-validate on the development set. If enabled, run nested CV
+and tune on all development rows. Report out-of-fold metrics, refit the final pipeline,
+evaluate the optional holdout, and generate the optional external submission. Save the
+run report, scoreboard and fitted model artifact.
 """
-from ast import literal_eval
 from contextlib import redirect_stdout
 from io import StringIO
-from textwrap import fill
 
 import optuna
 from sklearn.metrics import roc_auc_score
@@ -17,7 +16,6 @@ import yaml
 from datetime import datetime
 import tempfile
 import shutil
-import pandas as pd
 import sys
 import os
 import joblib
@@ -28,7 +26,7 @@ from src.preprocessing import clean_dataset, drop_duplicate_rows, split_features
 from src.model import build_pipeline
 from src.evaluate import cross_validate_pipeline, cv_report, oof_classification_report, fairness_report, build_scorers, corrected_paired_test, evaluate_holdout
 from src.tuning import inner_cv_config, tune_pipeline, nested_cross_validate, tuning_report
-from src.results import save_run, save_scores
+from src.results import save_run, save_and_report_scores, format_cleaning_report
 
 
 def load_config(path: str = "config.yaml") -> dict:
@@ -318,93 +316,14 @@ def main():
            "metric": selection_metric, "mean": final_scores["validation"].mean(),
            "std": final_scores["validation"].std(ddof=1), "untuned": untuned, "floor": floor, "imputation": config["preprocessing"]["imputation"]["numeric_strategy"], "anomaly": anomaly_method,
            **{f"fold_{i}": score for i, score in enumerate(final_scores["validation"], start=1)}}
-    runs = save_scores(config.get("output", {}).get("scoreboard", "results/runs.csv"), row)
-    runs["n_features"] = runs["n_features"].astype("Int64")
-    runs["min_votes"] = runs["min_votes"].astype("Int64")
-    same = runs[(runs["data"] == row["data"]) & (runs["metric"] == selection_metric)
-                & (runs["cv_signature"] == cv_signature)]
-    board = (same.sort_values("mean", ascending=False)
-             [["run", "model", "tuned", "decision_threshold", "feature_selection", "min_votes", "n_features", "encoder", "scaler", "mean", "std", "untuned", "floor", "imputation","anomaly"]]
-             .rename(columns={"mean": selection_metric})
-             .to_string(index=False, float_format=lambda v: f"{v:.3f}"))
-    # Keep the complete scoreboard on disk; show only the most useful comparison columns.
-    ranked = same.sort_values("mean", ascending=False).copy()
-    ranked.insert(0, "rank", range(1, len(ranked) + 1))
-    ranked["current"] = ranked["run"].astype(str).eq(run).map({True: "*", False: ""})
-    compact = ranked.head(10)
-    if not compact["current"].eq("*").any():
-        compact = pd.concat([compact, ranked[ranked["current"].eq("*")]])
-    compact = compact[["rank", "current", "model", "mean", "std", "decision_threshold",
-                       "tuned", "feature_selection", "n_features", "encoder"]].rename(columns={
-        "current": "", "mean": selection_metric, "decision_threshold": "thr",
-        "feature_selection": "FS", "n_features": "n_feat"})
-    print(f"\nScoreboard | Top {min(10, len(ranked))} of {len(ranked)} comparable runs | * current run")
-    print(compact.to_string(index=False, float_format=lambda v: f"{v:.3f}"))
+    same, board, best_report = save_and_report_scores(
+        config.get("output", {}).get("scoreboard", "results/runs.csv"), row
+    )
     report += f"\nScoreboard:\n{board}\n"
-
-    # Best comparable run
-    best_report = "Best comparable run: no valid scores available."
-    valid_ranked = ranked.dropna(subset=["mean"])
-    if not valid_ranked.empty:
-        best = valid_ranked.iloc[0]
-        current = " | current" if str(best["run"]) == run else ""
-        best_lines = [
-            f"Best run: {best['run']} | {best['model']} | "
-            f"{selection_metric.upper()} {best['mean']:.3f} ± {best['std']:.3f}{current}"
-        ]
-        details = []
-        for label, key in (("Thr", "decision_threshold"), ("Tuned", "tuned"),
-                           ("FS", "feature_selection"), ("Votes", "min_votes"),
-                           ("Features", "n_features"), ("Encoder", "encoder"),
-                           ("Scaler", "scaler"), ("Imputation", "imputation"),
-                           ("Anomaly", "anomaly")):
-            value = best.get(key)
-            if not pd.isna(value):
-                details.append(f"{label}: {value}")
-        if details:
-            best_lines.append(fill(" | ".join(details), width=110,
-                                   initial_indent="  ", subsequent_indent="  "))
-
-        # Show the historical configured parameters and Optuna overrides inline.
-        for label, key in (("Encoder overrides", "encoder_overrides"),
-                           ("Params", "params"), ("Optuna overrides", "tuned_params")):
-            stored = best.get(key)
-            if pd.isna(stored) or not str(stored).strip():
-                if key == "params":
-                    best_lines.append("  Params: not recorded")
-                continue
-            try:
-                params = literal_eval(str(stored))
-            except (ValueError, SyntaxError):
-                params = None
-            if isinstance(params, dict):
-                if not params and key in ("tuned_params", "encoder_overrides"):
-                    continue
-                text = ", ".join(f"{name}={value!r}" for name, value in params.items()) or "(none configured)"
-            else:
-                text = str(stored)
-            best_lines.append(fill(f"{label}: {text}", width=110,
-                                   initial_indent="  ", subsequent_indent="    ",
-                                   break_long_words=False, break_on_hyphens=False))
-        best_report = "\n".join(best_lines)
 
     shutil.rmtree(cache_dir, ignore_errors=True)
 
-    cleaning_sections = []
-    cleaning_report = df_repaired.attrs.get("cleaning_report")
-    if cleaning_report is not None:
-        cleaning_sections.append(f"Cleaning report summary: {cleaning_report}")
-
-    changes_df = df_repaired.attrs.get("audit_changes")
-    if changes_df is not None and not changes_df.empty:
-        cleaning_sections.append("Cleaning cell audit:\n" + changes_df.to_string())
-
-    breakdown_df = df_repaired.attrs.get("missing_breakdown")
-    if breakdown_df is not None and not breakdown_df.empty:
-        cleaning_sections.append("History missing breakdown:\n" + breakdown_df.to_string())
-
-    if cleaning_sections:
-        report += "\n\n" + "\n\n".join(cleaning_sections) + "\n"
+    report += format_cleaning_report(df_repaired)
 
     folds = [f"fold_{i}" for i in range(1, len(cv) + 1)]
     if len(same) >= 2:

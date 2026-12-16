@@ -47,6 +47,7 @@ customer_join:
     - "customer_since_year"
 
 preprocessing:
+  random_state: 42  # Seed for stochastic encoders and imputers.
   encoder: "onehot"  # Default for categorical features without an override.
   encoder_overrides:
     onehot: []
@@ -246,11 +247,11 @@ tuning:
       model__min_samples_leaf: {type: int, low: 1, high: 200, log: true}
       model__max_features: {type: categorical, choices: ["sqrt", 0.5, 1.0]}
     oblique_random_forest:
-      model_estimatortree_max_depth: {type: int, low: 2, high: 30}
-      model_estimatortree_min_samples_leaf: {type: int, low: 1, high: 200, log: true}
-      model_estimatorproject_n_components: {type: int, low: 3, high: 10}   # <= number of features
+      model__estimator__tree__max_depth: {type: int, low: 2, high: 30}
+      model__estimator__tree__min_samples_leaf: {type: int, low: 1, high: 200, log: true}
+      model__estimator__project__n_components: {type: int, low: 3, high: 10}   # <= number of features
     adaboost:
-      model_estimator_max_depth: {type: int, low: 1, high: 8}
+      model__estimator__max_depth: {type: int, low: 1, high: 8}
       model__n_estimators: {type: int, low: 25, high: 400, log: true}
       model__learning_rate: {type: float, low: 0.01, high: 1.0, log: true}
     gradient_boosting:
@@ -261,9 +262,9 @@ tuning:
       model__max_iter: {type: int, low: 120, high: 300}
       model__learning_rate: {type: float, low: 0.035, high: 0.09, log: true}
       model__max_depth: {type: int, low: 1, high: 2}
-      model__min_samples_leaf: {type: int, low: 60, high: 150}
-      model__l2_regularization: {type: float, low: 0.05, high: 2.0, log: true}
-      model__max_features: {type: float, low: 0.55, high: 0.85}
+      model__min_samples_leaf: {type: int, low: 50, high: 150}
+      model__l2_regularization: {type: float, low: 0.01, high: 2.0, log: true}
+      model__max_features: {type: float, low: 0.55, high: 0.9}
       decision_threshold: {type: float, low: 0.35, high: 0.48}
     naive_bayes:
       model__var_smoothing: {type: float, low: 1e-12, high: 1e-6, log: true}

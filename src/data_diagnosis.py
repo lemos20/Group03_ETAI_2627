@@ -1,9 +1,9 @@
 """
-Data diagnosis for the pipeline: functions that measure problems in the data and never change it.
+Data diagnosis helpers for detecting inconsistencies and auditing repairs.
 
-They return boolean masks and small reports. data.py calls the mask functions to decide what
-to repair, and the cleaning notebook, the tests and the audits call the report functions, so the
-rules that detect a problem live in one place.
+Most functions return masks or reports without changing the input. The exception is
+flag_invalid_values, which replaces violations with NaN in place. data.py uses diagnosis
+helpers for historical cleaning and records audit reports for the training workflow.
 """
 
 
@@ -45,9 +45,9 @@ def test_missingness_mechanism(df: pd.DataFrame, target_col: str, candidate_pred
     `candidate_predictors` via chi-square + Cramer's V. Returns one row per predictor,
     sorted by association strength (strongest first).
 
-    Reading the verdict: a max Cramer's V well under 0.1 across every predictor reads as
-    MCAR (missing completely at random -- safe to impute simply). Anything well above
-    that (roughly >= 0.2) reads as MAR/MNAR, and the top predictor usually points at why.
+    Associations with observed predictors may provide evidence against MCAR. Small
+    associations do not establish MCAR, and these tests cannot distinguish MAR from MNAR
+    on their own. Interpret effect sizes and p-values as exploratory evidence.
     """
     indicator = df[target_col].isna()
     rows = []
