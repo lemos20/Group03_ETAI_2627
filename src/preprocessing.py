@@ -26,6 +26,9 @@ from sklearn.base import TransformerMixin, BaseEstimator
 from sklearn.ensemble import IsolationForest
 from sklearn.neighbors import LocalOutlierFactor
 
+from src.data import prepare_transaction_features
+from src.customer_enrichment import enrich_with_customers
+
 
 def flag_invalid_values(df: pd.DataFrame, rules: dict) -> pd.DataFrame:
     """
@@ -374,15 +377,8 @@ def split_dev_test(X, y, extras, config):
     dev_idx = dates.index[dates <= last_dev_day]
     test_idx = dates.index[(dates >= test_start) & (dates < test_end)]
 
-
-    cutoff = pd.Timestamp(
-        config["data"]["final_training_cutoff"]
-    ).normalize()
-
-    horizon = pd.Timedelta(
-        days=config["data"]["prediction_horizon_days"]
-    )
-
+    cutoff = pd.Timestamp(config["data"]["final_training_cutoff"]).normalize()
+    horizon = pd.Timedelta(days=config["data"]["prediction_horizon_days"])
     if (dates.loc[test_idx] + horizon >= cutoff).any():
         raise ValueError("Holdout contains immature target labels.")
 
@@ -559,64 +555,39 @@ def add_engineered_features(
 
     return out
 
+
 def prepare_external_data(df: pd.DataFrame, config: dict):
     """Prepare external rows without historical reconstruction or row removal."""
     id_column = config["diagnostics"]["id_column"]
-
     if id_column not in df.columns:
         raise ValueError(f"External data is missing ID column: {id_column}")
-
     ids = df[id_column].reset_index(drop=True).copy()
-
     if ids.isna().any() or not ids.is_unique:
         raise ValueError("External IDs must be non-missing and unique.")
 
     prepared = prepare_transaction_features(df)
-
-    clean = clean_dataset(
-        prepared,
-        config["diagnostics"],
-        config["data"],
-    )
-
+    clean = clean_dataset(prepared, config["diagnostics"], config["data"])
     clean = enrich_with_customers(
         clean,
         join_config=config["customer_join"],
         date_col=config["data"]["date_column"],
     )
-
-    clean = add_engineered_features(
-        clean,
-        date_col=config["data"]["date_column"],
-    )
-
-    if (
-        id_column not in clean.columns
-        or not clean[id_column].reset_index(drop=True).equals(ids)
-    ):
+    clean = add_engineered_features(clean, date_col=config["data"]["date_column"])
+    if id_column not in clean.columns or not clean[id_column].reset_index(drop=True).equals(ids):
         raise ValueError("External preparation changed the IDs or their order.")
-
     return split_features_target(
-        clean,
-        config["data"],
+        clean, config["data"],
         config["preprocessing"].get("mnar_indicator_sources", []),
     )
 
 
-def build_submission(
-    df: pd.DataFrame,
-    predictions,
-    config: dict,
-) -> pd.DataFrame:
+def build_submission(df: pd.DataFrame, predictions, config: dict) -> pd.DataFrame:
     """Build a two-column submission with one binary prediction per original row."""
     values = np.asarray(predictions)
-
     if values.shape != (len(df),) or not np.isin(values, [0, 1]).all():
         raise ValueError("Expected one binary prediction per external row.")
-
     id_column = config["diagnostics"]["id_column"]
-
     return pd.DataFrame({
         id_column: df[id_column].to_numpy(),
         config["data"]["target"]: values.astype(int),
-    })    
+    })
