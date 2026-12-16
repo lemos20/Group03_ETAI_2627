@@ -49,24 +49,16 @@ customer_join:
 
 preprocessing:
   random_state: 42  # Seed for stochastic encoders and imputers.
-  encoder: "ordinal"  # Default for categorical features without an override.
+  encoder: "onehot"  # Default for categorical features without an override.
   encoder_overrides:
     onehot: []
     ordinal: []
     count: []
-    target: []  # Temporal target encoding; only labels mature before the purchase date.
-    binary:
+    target:  # Temporal target encoding; only labels mature before the purchase date.
       - "company_name"
       - "commercial_region"
-      - "payment_type"
-    cyclical:
-      - "purchase_month"
-      - "purchase_weekday"
-  cyclical_periods:
-    purchase_month: 12
-    purchase_weekday: 7
   target_encoding:
-    alpha: 10.0  # Smoothing strength towards the date-specific global repeat rate.
+    alpha: 10  # Smoothing strength towards the date-specific global repeat rate.
   scaler: "none"
   imputation:
     numeric_strategy: "knn"
@@ -77,6 +69,7 @@ preprocessing:
     enabled: true
     alpha: 2
     horizon_days: 90  
+ 
   
   numeric_features:
     - "Total a Pagar"
@@ -107,7 +100,7 @@ preprocessing:
     - "spend_180d"
     - "purchase_count_365d"
     - "spend_365d"
-  #  - "years_since_customer_start"
+#    - "years_since_customer_start"
     - "custo_zero"
     - "custo_superior_liquido"
     - "recency_ratio"
@@ -133,7 +126,7 @@ preprocessing:
     - "payment_type"
     - "salesperson"
     - "warehouse"            
-  #  - "document_series"      
+   # - "document_series"      
     - "invoice_grupo"        
     - "commercial_region"
     - "company_name"
