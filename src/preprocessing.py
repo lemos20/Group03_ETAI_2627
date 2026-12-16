@@ -251,8 +251,7 @@ class AnomalyScore(TransformerMixin, BaseEstimator):
 
 def build_preprocessor(preprocessing_config: dict) -> ColumnTransformer:
     """
-    Builds the preprocessing pipeline using the configured encoder for all
-    categorical features, without rare-category grouping.
+    Build preprocessing with a default encoder and optional grouped overrides.
     """
     imputation = preprocessing_config.get("imputation", {})
     scaler_factory = _SCALERS[preprocessing_config["scaler"]]
@@ -260,7 +259,8 @@ def build_preprocessor(preprocessing_config: dict) -> ColumnTransformer:
 
     encoder_name = preprocessing_config["encoder"]
     seed = preprocessing_config.get("random_state")
-    encoder = _ENCODERS[encoder_name](seed)
+    if encoder_name not in _ENCODERS:
+        raise ValueError(f"Unknown encoder: {encoder_name}. Options: {list(_ENCODERS)}")
 
     numeric_strategy = imputation.get("numeric_strategy", "median")
 
@@ -279,17 +279,45 @@ def build_preprocessor(preprocessing_config: dict) -> ColumnTransformer:
         "categorical_strategy", "most_frequent"
     )
 
-    categorical_pipeline = Pipeline([
-        ("impute", SimpleImputer(strategy=categorical_strategy)),
-        ("encode", encoder),
-    ])
+    categorical_features = preprocessing_config["categorical_features"]
+    overrides = {}
+    for name, columns in (preprocessing_config.get("encoder_overrides") or {}).items():
+        if name not in _ENCODERS:
+            raise ValueError(f"Unknown encoder: {name}. Options: {list(_ENCODERS)}")
+        if not isinstance(columns, list):
+            raise ValueError(f"encoder_overrides.{name} must be a list.")
+        for col in columns:
+            if col not in categorical_features:
+                raise ValueError(f"Encoder override for unconfigured categorical feature: {col}")
+            if col in overrides:
+                raise ValueError(f"Multiple encoder overrides for feature: {col}")
+            overrides[col] = name
+
+    groups = {}
+    for col in categorical_features:
+        groups.setdefault(overrides.get(col, encoder_name), []).append(col)
 
     transformers = [
-        ("numeric", numeric_pipeline,
-         preprocessing_config["numeric_features"]),
-        ("categorical", categorical_pipeline,
-         preprocessing_config["categorical_features"]),
+        ("numeric", numeric_pipeline, preprocessing_config["numeric_features"]),
     ]
+
+    for name, columns in groups.items():
+        encoder = _ENCODERS[name](seed)
+        imputer = SimpleImputer(strategy=categorical_strategy)
+
+        if name == "count":
+            # CountEncoder must also encode numeric categorical columns.
+            imputer = SimpleImputer(
+                strategy=categorical_strategy, keep_empty_features=True
+            ).set_output(transform="pandas")
+            encoder.set_params(cols=columns)
+
+        categorical_pipeline = Pipeline([
+            ("impute", imputer),
+            ("encode", encoder),
+        ])
+        transformer_name = "categorical" if name == encoder_name else f"categorical_{name}"
+        transformers.append((transformer_name, categorical_pipeline, columns))
 
     return ColumnTransformer(transformers)
 

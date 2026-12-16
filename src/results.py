@@ -39,6 +39,7 @@ def save_run(results_dir: str, run: str, config: dict, report_text: str) -> str:
         f"Initial decision threshold: {config['model'].get('decision_threshold', 'native/default')}\n"
         f"Preprocessing: encoder={config['preprocessing']['encoder']}  "
         f"scaler={config['preprocessing']['scaler']}\n"
+        f"Encoder overrides: {config['preprocessing'].get('encoder_overrides') or {}}\n"
         f"{cv_line}\n"
         f"Metrics: {cv['metrics']}  selection metric: {cv['selection_metric']}\n"
         f"Feature selection: {selection_line}\n"

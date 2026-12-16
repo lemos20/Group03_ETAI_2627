@@ -47,7 +47,12 @@ customer_join:
     - "customer_since_year"
 
 preprocessing:
-  encoder: "onehot"   
+  encoder: "onehot"  # Default for categorical features without an override.
+  encoder_overrides:
+    onehot: []
+    ordinal: []
+    count: []
+    target: []
   scaler: "standard"     # scored on accuracy across 15 repeated splits -- see 02_preprocessing.ipynb's grid + paired check
   imputation:
     numeric_strategy: "knn"
