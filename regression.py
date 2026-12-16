@@ -186,8 +186,15 @@ def run_regression(config_path="config.yaml", *, model=None):
     )
     print(f"Report: {report_path}", flush=True)
 
+    temporal_encoding = {
+        "prediction_horizon_days": config["data"]["prediction_horizon_days"],
+        "date_column": config["data"]["date_column"],
+    }
+
     with TemporaryDirectory(prefix="etai_regression_cache_") as cache:
-        pipeline = build_regression_pipeline(config, memory=cache)
+        pipeline = build_regression_pipeline(
+            config, memory=cache, **temporal_encoding
+        )
         studies = []
 
         if tuned:

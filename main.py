@@ -1,18 +1,21 @@
 """
-Entry point: `python main.py`.
+Classification training entry point: `python main.py [config.yaml]`.
 
-load config -> load and clean data -> drop duplicate rows (training only) -> features/target
--> lock the test set -> cross-validate the pipeline on the development set
--> [if tuning is enabled: nested CV of the tuning procedure, then tuning on all development rows]
--> out-of-fold classification and fairness reports -> refit on all development rows -> save the report
+Load and clean training data, enrich customers and create features. Reserve an optional
+temporal holdout and cross-validate on the development set. If enabled, run nested CV
+and tune on all development rows. Report out-of-fold metrics, refit the final pipeline,
+evaluate the optional holdout, and generate the optional external submission. Save the
+run report, scoreboard and fitted model artifact.
 """
+from contextlib import redirect_stdout
+from io import StringIO
+
 import optuna
 from sklearn.metrics import roc_auc_score
 import yaml
 from datetime import datetime
 import tempfile
 import shutil
-import pandas as pd
 import sys
 import os
 import joblib
@@ -23,7 +26,7 @@ from src.preprocessing import clean_dataset, drop_duplicate_rows, split_features
 from src.model import build_pipeline
 from src.evaluate import cross_validate_pipeline, cv_report, oof_classification_report, fairness_report, build_scorers, corrected_paired_test, evaluate_holdout
 from src.tuning import inner_cv_config, tune_pipeline, nested_cross_validate, tuning_report
-from src.results import save_run, save_scores
+from src.results import save_run, save_and_report_scores, format_cleaning_report
 
 
 def load_config(path: str = "config.yaml") -> dict:
@@ -55,9 +58,15 @@ def main():
     run = datetime.now().strftime("%Y%m%d_%H%M%S")
     model_type = config["model"]["type"]
 
+    print("\n" + "=" * 64)
+    print(f"{model_type.upper()} | Run {run} | Metric: {config['cv']['selection_metric'].upper()}")
+    print("=" * 64)
+    print("[1/4] Data & configuration", flush=True)
     df_raw = load_data(config["data"]["path"])
+    raw_count = len(df_raw)
     df_raw, _ = drop_empty_rows(df_raw)                       # training only: rows with every feature missing
     df_raw = df_raw.reset_index(drop=True)
+    empty_removed = raw_count - len(df_raw)
     if config["cleaning"]["enabled"]:
         history = build_history(df_raw)
         df_repaired = clean_data(df_raw, history)
@@ -116,7 +125,6 @@ def main():
             f"gap={actual_gap} days"
         )
     split_report = "\n".join(split_lines)
-    print(split_report)
     metrics = cv_config["metrics"]
     selection_metric = cv_config["selection_metric"]
     scorers = build_scorers(metrics)
@@ -125,36 +133,81 @@ def main():
     selection_enabled = selection_config.get("enabled", False)
     anomaly_config = config.get("anomaly_config") or {}
     anomaly_method = anomaly_config.get("method", "none")
-    print(f"Model: {model_type}   |   selection metric: {selection_metric}   |   "f"{cv_config['n_splits']}-fold CV")
-    print(f"Data: {len(X_dev)} development rows | "
-          + (f"{len(X_test)} holdout rows reserved for final evaluation" if holdout_enabled
-             else "no internal holdout"))
-    print(f"Feature selection: {'enabled' if selection_enabled else 'disabled'}   "
-          f"min_votes={selection_config.get('min_votes', 2)}   "
-          f"random_state={selection_config.get('random_state')}"
-          f"Anomaly detection: {anomaly_method}")
-    print("Input columns:", ", ".join(X_dev.columns))
+    tuning_config = config.get("tuning", {})
+    tuning_enabled = tuning_config.get("enabled", False)
+    holdout_summary = (f"{len(X_test):,} rows (final evaluation)"
+                       if holdout_enabled else "off")
+    min_gap = min((dates.iloc[v].min() - dates.iloc[t].max()).days for t, v in cv)
+    train_sizes = [len(t) for t, _ in cv]
+    val_sizes = [len(v) for _, v in cv]
+    data_summary = (f"Raw: {raw_count:,} rows | Empty removed: {empty_removed:,} | "
+                    f"Cleaning: {'on' if config['cleaning']['enabled'] else 'off'} | Prepared: {len(df_clean):,}")
+    print(f"  {data_summary}")
+    print(f"  Development: {len(X_dev):,} rows | Holdout: {holdout_summary}")
+    print(f"  Cutoff: {holdout_start} | CV: {cv_config['method']} ({len(cv)} folds)")
+    train_summary = (f"{train_sizes[0]:,}" if min(train_sizes) == max(train_sizes)
+                     else f"{min(train_sizes):,}-{max(train_sizes):,}")
+    val_summary = (f"{val_sizes[0]:,}" if min(val_sizes) == max(val_sizes)
+                   else f"{min(val_sizes):,}-{max(val_sizes):,}")
+    print(f"  Train/fold: {train_summary} | Val/fold: {val_summary} | Min observed gap: {min_gap}d")
+    encoder_default = config["preprocessing"]["encoder"]
+    encoder_overrides = {
+        name: columns
+        for name, columns in (config["preprocessing"].get("encoder_overrides") or {}).items()
+        if columns
+    }
+    encoder_display = (
+        " + ".join(dict.fromkeys([encoder_default, *encoder_overrides]))
+        if encoder_overrides else encoder_default
+    )
+
+    print(f"  Encoder: {encoder_display} | "
+          f"Scaler: {config['preprocessing']['scaler']} | "
+          f"Imputation: {config['preprocessing']['imputation']['numeric_strategy']}")
+    if encoder_overrides:
+        print(f"  Encoder overrides: {encoder_overrides}")
+    selection_summary = (f"on (min_votes={selection_config.get('min_votes', 2)})"
+                         if selection_enabled else "off")
+    print(f"  Selection: {selection_summary} | Anomaly: {anomaly_method} | "
+          f"Tuning: {'on' if tuning_enabled else 'off'}")
 
     cache_dir = tempfile.mkdtemp(prefix="pipeline_cache_")
-    pipeline = build_pipeline(config["preprocessing"], config["model"], selection_config, memory=cache_dir, anomaly_config=config.get("anomaly_config"))
-    floor_pipeline = build_pipeline(config["preprocessing"], {"type": "dummy"})
+    temporal_encoding = {
+        "prediction_horizon_days": config["data"]["prediction_horizon_days"],
+        "date_column": config["data"]["date_column"],
+    }
+    pipeline = build_pipeline(config["preprocessing"], config["model"], selection_config,
+                              memory=cache_dir, anomaly_config=config.get("anomaly_config"),
+                              **temporal_encoding)
+    floor_pipeline = build_pipeline(config["preprocessing"], {"type": "dummy"}, **temporal_encoding)
+
+    print("\n[2/4] Cross-validation (dummy + model)", flush=True)
+
     floor_scores, _ = cross_validate_pipeline(floor_pipeline, X_dev, y_dev, cv,
                                               {selection_metric: scorers[selection_metric]}, selection_metric, n_jobs)
     fold_scores, oof_proba, oof_pred = cross_validate_pipeline(
         pipeline, X_dev, y_dev, cv, scorers, selection_metric, n_jobs, return_predictions=True)
     floor, untuned = floor_scores["validation"].mean(), fold_scores["validation"].mean()
 
-    print("\nDefault hyperparameters")
-    print(f"  {selection_metric}: {untuned:.3f} ± {fold_scores['validation'].std(ddof=1):.3f}   "
-          f"train-validation gap: {fold_scores['gap'].mean():+.3f}   no-model floor: {floor:.3f}")
-    report = (split_report + "\n\n" + f"Hyperparameters: {config['model'].get('params')}\n"
+    print(f"  Dummy {selection_metric}: {floor:.3f} | Untuned: {untuned:.3f} "
+          f"± {fold_scores['validation'].std(ddof=1):.3f}")
+    
+    # These report helpers may print their returned text; keep the full text in the report only.
+    with redirect_stdout(StringIO()):
+        cv_text = cv_report(fold_scores, metrics, selection_metric, "Cross-validation")
+    report = (data_summary + "\n\n" + split_report + "\n\n" + f"Input columns ({len(X_dev.columns)}): "
+              + ", ".join(X_dev.columns) + "\n"
+              + f"Feature selection: {selection_config}\nAnomaly detection: {anomaly_config}\n"
+              + f"Hyperparameters: {config['model'].get('params')}\n"
               + f"Initial decision threshold: {getattr(pipeline, 'decision_threshold', 'native')}\n\n"
-              + cv_report(fold_scores, metrics, selection_metric, "Cross-validation")
+              + cv_text
               + f"\n\nNo-model floor (dummy, same folds): {selection_metric} = {floor:.3f}")
     final_scores = fold_scores
 
-    tuning_config = config.get("tuning", {})
-    tuning_enabled = tuning_config.get("enabled", False)
+    # TUNING
+
+    print("\n[3/4] Tuning & final evaluation", flush=True)
+
     if tuning_enabled:
         search_spaces = tuning_config.get("search_spaces") or {}
         if model_type not in search_spaces:
@@ -169,77 +222,92 @@ def main():
         optuna.logging.set_verbosity(optuna.logging.WARNING)
 
         # Honest estimate on the same outer folds; its out-of-fold probabilities feed the reports.
-        print(f"\nTuning ({n_trials} trials, nested CV) ... this takes a while", flush=True)
+        print(f"  Nested CV: {n_trials} trials per study | Jobs: {tuning_n_jobs}", flush=True)
         final_scores, oof_proba, oof_pred = nested_cross_validate(pipeline,X_dev,y_dev,extras_dev,cv,config,scorers,selection_metric,search_space,n_trials,tuning_seed,n_jobs=tuning_n_jobs, return_predictions=True)
-        print(f"  {selection_metric}: {final_scores['validation'].mean():.3f} ± "
-              f"{final_scores['validation'].std(ddof=1):.3f}   (honest estimate of the tuned model)")
-        report += "\n\n" + cv_report(final_scores, metrics, selection_metric,
-                                     "Nested cross-validation (the tuning procedure, estimated honestly)")
+        with redirect_stdout(StringIO()):
+            nested_text = cv_report(final_scores, metrics, selection_metric,
+                                    "Nested cross-validation (the tuning procedure, estimated honestly)")
+        report += "\n\n" + nested_text
         inner_config = inner_cv_config(config)
 
         inner_cv = build_cv(X_dev, y_dev, extras_dev, inner_config, labels_known_by=holdout_start)
 
         # The hyperparameters that are kept: the same procedure, once, on all development rows.
+        print("  Final hyperparameter search on development set", flush=True)
         pipeline, study = tune_pipeline(pipeline, X_dev, y_dev, inner_cv, scorers[selection_metric],
                                         search_space, n_trials, tuning_seed, n_jobs=tuning_n_jobs)
-        print("  Chosen hyperparameters:")
-        for name, value in study.best_params.items():
-            print(f"    {name.replace('model__', ''):<20s} {value:.4g}" if isinstance(value, float)
-                  else f"    {name.replace('model__', ''):<20s} {value}")
-        report += "\n\n" + tuning_report(study, final_scores, selection_metric)
+        with redirect_stdout(StringIO()):
+            tuning_text = tuning_report(study, final_scores, selection_metric)
+        report += "\n\n" + f"Chosen hyperparameters: {study.best_params}\n" + tuning_text
+    else:
+        print("  Tuning disabled")
 
-    print(f"\nAll metrics ({'tuned model' if tuning_enabled else 'default hyperparameters'}, mean ± std)")
-    for name in metrics:
-        print(f"  {name:<18s} {final_scores[name].mean():.3f} ± {final_scores[name].std(ddof=1):.3f}")
+    metric_order = [selection_metric] + [name for name in metrics if name != selection_metric]
+    summary = final_scores[metric_order].agg(["mean", "std"]).T
+    print(f"\n  Final CV metrics ({'nested CV' if tuning_enabled else 'untuned CV'})")
+    print(summary.to_string(float_format=lambda value: f"{value:.3f}"))
+    fold_values = " | ".join(f"F{i}: {value:.3f}" for i, value in
+                             enumerate(final_scores["validation"], start=1))
+    print(f"  {selection_metric} by fold: {fold_values}")
+    comparison = f"  vs dummy: {final_scores['validation'].mean() - floor:+.3f}"
+    if tuning_enabled:
+        comparison += f" | vs untuned: {final_scores['validation'].mean() - untuned:+.3f}"
+    print(comparison + f" | Train-val gap: {final_scores['gap'].mean():+.3f}")
     report += "\n\nOut-of-fold predictions, development set:\n" + oof_classification_report(y_dev, oof_proba, predictions=oof_pred)
     report += "\n" + fairness_report(y_dev, oof_proba, extras_dev, sensitive_attr=config["data"]["sensitive_attr"], predictions=oof_pred)
 
+    # Final refit on all development rows
+
+    print("\n[4/4] Final refit & outputs", flush=True)
     pipeline.fit(X_dev, y_dev)
 
     if holdout_enabled:
-        holdout_report = evaluate_holdout(pipeline, X_test, y_test, scorers)
+        # Avoid duplicate output if evaluate_holdout also prints its report.
+        with redirect_stdout(StringIO()):
+            holdout_report = evaluate_holdout(pipeline, X_test, y_test, scorers)
+        print(f"\n  Internal holdout ({len(X_test):,} rows)")
         print(holdout_report)
         report += "\n" + holdout_report + "\n"
 
     final_threshold = getattr(pipeline, "decision_threshold", None)
     threshold_report = f"Final decision threshold: {final_threshold if final_threshold is not None else 'native'}"
-    print(threshold_report)
     report += "\n" + threshold_report + "\n"
     feature_names = pipeline[:-1].get_feature_names_out()
     selector = pipeline.named_steps.get("select")
     final_votes = selector.min_votes if selector is not None else None
     feature_report = f"Features kept ({len(feature_names)}): " + ", ".join(feature_names)
-    print(feature_report)
+    print(f"  Refit: {len(X_dev):,} rows | Features: {len(feature_names)} | "
+          f"Threshold: {final_threshold if final_threshold is not None else 'native'}")
     report += "\n\n" + feature_report
     refit = f"Final model: {model_type} refit on all {len(X_dev)} development rows."
     report += "\n" + refit + "\n"
 
+    submission_path = None
     ext_test_cfg = config.get("testing") or {}
     if ext_test_cfg.get("enabled", False):
         ext_path = ext_test_cfg["path"]
         df_ext_raw = load_data(ext_path)
         X_ext, y_ext, extras_ext = prepare_external_data(df_ext_raw, config)
-
         ext_pred = pipeline.predict(X_ext)
 
         if y_ext is not None:
             ext_proba = pipeline.predict_proba(X_ext)[:, 1]
             ext_auc = roc_auc_score(y_ext, ext_proba)
-            print(f"\nExternal test ({ext_path}) | ROC AUC: {ext_auc:.3f}")
+            print(f"  External test: {len(X_ext):,} rows | ROC AUC: {ext_auc:.3f}")
             ext_report = (
                 f"\nExternal test ({ext_path}) | ROC AUC: {ext_auc:.3f}\n"
                 + oof_classification_report(y_ext, ext_proba, predictions=ext_pred)
                 + "\n"
                 + fairness_report(y_ext, ext_proba, extras_ext, sensitive_attr=config["data"]["sensitive_attr"], predictions=ext_pred)
             )
-            print(ext_report)
             report += ext_report
         else:
             out_path = ext_test_cfg.get("predictions_output", f"results/test_predictions_{run}.csv")
             os.makedirs(os.path.dirname(out_path) or ".", exist_ok=True)
             build_submission(df_ext_raw, ext_pred, config).to_csv(out_path, index=False)
             msg = f"\nExternal test ({ext_path}): predictions saved to {out_path}\n"
-            print(msg)
+            submission_path = out_path
+            print(f"  External test: {len(ext_pred):,} predictions")
             report += msg
 
     cv_signature = repr((holdout_enabled, holdout_start, cv_config["method"],
@@ -248,49 +316,29 @@ def main():
                           for t, v in cv]))
     row = {"decision_threshold": final_threshold, "feature_selection": selection_enabled, "min_votes": final_votes,
            "n_features": len(feature_names), "cv_signature": cv_signature, "run": run, "data": config["data"]["path"], "model": model_type, "tuned": tuning_enabled,
-           "encoder": config["preprocessing"]["encoder"], "scaler": config["preprocessing"]["scaler"],
+           "encoder": encoder_display, "encoder_default": encoder_default,
+           "encoder_overrides": str(encoder_overrides), "scaler": config["preprocessing"]["scaler"],
            "params": str(config["model"].get("params")), "tuned_params": str(study.best_params) if tuning_enabled else "",
            "metric": selection_metric, "mean": final_scores["validation"].mean(),
            "std": final_scores["validation"].std(ddof=1), "untuned": untuned, "floor": floor, "imputation": config["preprocessing"]["imputation"]["numeric_strategy"], "anomaly": anomaly_method,
            **{f"fold_{i}": score for i, score in enumerate(final_scores["validation"], start=1)}}
-    runs = save_scores(config.get("output", {}).get("scoreboard", "results/runs.csv"), row)
-    same = runs[(runs["data"] == row["data"]) & (runs["metric"] == selection_metric)
-                & (runs["cv_signature"] == cv_signature)]
-    board = (same.sort_values("mean", ascending=False)
-             [["run", "model", "tuned", "decision_threshold", "feature_selection", "min_votes", "n_features", "encoder", "scaler", "mean", "std", "untuned", "floor", "imputation","anomaly"]]
-             .rename(columns={"mean": selection_metric})
-             .to_string(index=False, float_format=lambda v: f"{v:.3f}"))
-    print(f"\nScoreboard (runs on the same data, metric and CV windows; best first)\n{board}")
+    same, board, best_report = save_and_report_scores(
+        config.get("output", {}).get("scoreboard", "results/runs.csv"), row
+    )
     report += f"\nScoreboard:\n{board}\n"
 
     shutil.rmtree(cache_dir, ignore_errors=True)
 
-    cleaning_sections = []
-    cleaning_report = df_repaired.attrs.get("cleaning_report")
-    if cleaning_report is not None:
-        cleaning_sections.append(f"Cleaning report summary: {cleaning_report}")
+    report += format_cleaning_report(df_repaired)
 
-    changes_df = df_repaired.attrs.get("audit_changes")
-    if changes_df is not None and not changes_df.empty:
-        cleaning_sections.append("Cleaning cell audit:\n" + changes_df.to_string())
-
-    breakdown_df = df_repaired.attrs.get("missing_breakdown")
-    if breakdown_df is not None and not breakdown_df.empty:
-        cleaning_sections.append("History missing breakdown:\n" + breakdown_df.to_string())
-
-    if cleaning_sections:
-        report += "\n\n" + "\n\n".join(cleaning_sections) + "\n"
-        
     folds = [f"fold_{i}" for i in range(1, len(cv) + 1)]
     if len(same) >= 2:
         ratio = sum(len(v) / len(t) for t, v in cv) / len(cv)
-        paired_result = corrected_paired_test(same.iloc[-2][folds], same.iloc[-1][folds], test_train_ratio=ratio)
-        print(paired_result)
-        report += f"\nCorrected paired test (last two runs):\n{paired_result}\n"
-    
-    path = save_run(config.get("output", {}).get("results_dir", "results"), run, config, report)
-    print(f"\n{refit}\nFull report (per-fold tables, tuning, confusion matrix, fairness): {path}")
+        paired = corrected_paired_test(same.iloc[-2][folds], same.iloc[-1][folds], test_train_ratio=ratio)
+        report += f"\nCorrected paired test (last two comparable runs): {paired}\n"
 
+    path = save_run(config.get("output", {}).get("results_dir", "results"), run, config, report)
+    
     # The final fitted pipeline: what predict.py loads to predict new data.
     model_path = config.get("output", {}).get("model_path", "models/model.joblib")
     os.makedirs(os.path.dirname(model_path) or ".", exist_ok=True)
@@ -305,6 +353,16 @@ def main():
     }
     joblib.dump(artifact, model_path)
 
+    # File Saving Summary and Run Info Printout
+
+    print("\nSaved files")
+    print(f"  Report:     {path}")
+    print(f"  Scoreboard: {config.get('output', {}).get('scoreboard', 'results/runs.csv')}")
+    print(f"  Model:      {model_path}")
+    if submission_path is not None:
+        print(f"  Submission: {submission_path}")
+
+    print("\n" + best_report)
 
 
 if __name__ == "__main__":

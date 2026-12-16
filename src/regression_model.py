@@ -14,7 +14,7 @@ from sklearn.ensemble import (
     RandomForestRegressor,
     HistGradientBoostingRegressor,
 )
-from sklearn.linear_model import Lasso, LinearRegression
+from sklearn.linear_model import Lasso, LinearRegression, Ridge
 from sklearn.random_projection import SparseRandomProjection
 from sklearn.tree import DecisionTreeRegressor
 from sklearn.impute import SimpleImputer
@@ -56,6 +56,7 @@ def adaboost_regression(max_depth=3, random_state=None, **params):
 
 
 _REGRESSORS = {
+    "ridge": Ridge,
     "linear_regression": LinearRegression,
     "decision_tree": DecisionTreeRegressor,
     "random_forest": RandomForestRegressor,
@@ -148,14 +149,18 @@ class RegressionVoteSelector(SelectorMixin, BaseEstimator):
         check_is_fitted(self, "support_")
         return self.support_
 
-def build_regression_pipeline(config, memory=None):
+def build_regression_pipeline(config, memory=None,
+                              prediction_horizon_days=90, date_column="purchase_date"):
     """Build preprocessing -> optional anomaly -> optional selection -> regressor."""
     reg = config["regression"]
     selected = reg["model"]["type"]
     if selected not in reg["models"]:
         raise ValueError(f"No regression parameters configured for {selected!r}")
     params = deepcopy(reg["models"][selected].get("params") or {})
-    transformer = build_regression_preprocessor(config)
+    transformer = build_regression_preprocessor(
+        config, prediction_horizon_days=prediction_horizon_days,
+        date_column=date_column,
+    )
     steps = [("prep", transformer)]
     anomaly = reg.get("anomaly_config") or {}
     if anomaly.get("method", "none") != "none":

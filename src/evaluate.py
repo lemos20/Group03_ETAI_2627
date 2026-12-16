@@ -1,4 +1,4 @@
-"""Evaluation -- single train/test split, no cross-validation (yet)."""
+"""Classification metrics, temporal cross-validation, out-of-fold reports and holdout evaluation."""
 import numpy as np
 import pandas as pd
 from scipy import stats
@@ -21,14 +21,13 @@ def build_scorers(metrics: list) -> dict:
 
 def cross_validate_pipeline(pipeline, X, y, cv, scorers: dict, selection_metric: str, n_jobs: int = 1, *, return_predictions=False):
     """
-    Fits a fresh copy of `pipeline` (preprocessing included) on each fold's training part and
-    scores it on that fold's validation part.
+    Fit a fresh pipeline on each fold's training rows and score its validation rows.
 
-    Returns (fold_scores, y_oof):
-      - fold_scores: one row per fold with the train score, the validation score and their gap;
-      - y_oof: out-of-fold predictions, each row predicted by the fold model that did not
-        train on it, taken from the same fits as the scores. `cv` must be a partition
-        (each row validated exactly once).
+    Return (fold_scores, oof_proba), or (fold_scores, oof_proba, oof_pred) when
+    return_predictions is True. Fold scores include training and validation metrics
+    for the selection metric, their gap and all requested validation metrics.
+    OOF arrays contain positive-class probabilities and, optionally, fitted model
+    decisions. Validation windows must not overlap; rows never validated remain NaN.
     """
     scores = cross_validate(pipeline, X, y, cv=cv, scoring=scorers, return_train_score=True,
                             return_estimator=True, return_indices=True, n_jobs=n_jobs)
@@ -66,13 +65,12 @@ def cv_report(fold_scores: pd.DataFrame, metrics: list, selection_metric: str, t
 
 def corrected_paired_test(scores_a, scores_b, test_train_ratio: float) -> dict:
     """
-    Corrected paired t-test (Nadeau & Bengio, 2003) for two models scored on the same CV folds.
-    Folds share most of their training rows, so their scores are correlated and the plain
-    t-test is overconfident; the variance of the differences is inflated by `test_train_ratio`
-    (validation rows / training rows per fold: 1 / (k - 1) for k-fold).
+    Compare paired CV scores using the Nadeau-Bengio variance correction.
 
-    Returns the mean difference (a - b), the folds where a scores higher, t and the two-sided
-    p-value.
+    test_train_ratio is the validation-to-training size ratio (averaged across folds
+    when sizes differ). Return the mean difference (a - b), win count, t statistic
+    and two-sided p-value. Interpret the test as approximate for temporal folds,
+    whose dependence structure may differ from the original resampling assumptions.
     """
     diff = np.asarray(scores_a, dtype=float) - np.asarray(scores_b, dtype=float)
     k = len(diff)
@@ -96,18 +94,21 @@ def oof_classification_report(y_true, oof_proba, threshold: float = 0.5, *, pred
             f"{cm.to_string()}\n\n{classification_report(y_true, y_pred, zero_division=0)}")
 
 
-def fairness_report(y_true, oof_proba, extras: pd.DataFrame, sensitive_attr: str = "race",
+def fairness_report(y_true, oof_proba, extras: pd.DataFrame, sensitive_attr: str | list | None = None,
                     threshold: float = 0.5, *, predictions=None) -> str:
     """
-    False positive rate (share of people who did not reoffend but were predicted to) per
-    group of `sensitive_attr`, for the model's out-of-fold predictions and for COMPAS's own
-    score (`score_text` other than "Low" counts as predicted to reoffend), on the same rows.
+    False positive rate by sensitive attribute for the model's predictions.
     Rows with an unknown group are reported as "unknown". A simple check, not a full audit.
     """
+    y_true_original, oof_proba_original = y_true, oof_proba
     valid = np.isfinite(oof_proba)
 
     y_true = np.asarray(y_true)[valid]
     oof_proba = oof_proba[valid]
+    if isinstance(sensitive_attr, list):
+        if not sensitive_attr:
+            return "Fairness report skipped (no sensitive_attr configured)."
+        return "\n\n".join(fairness_report(y_true_original, oof_proba_original, extras, attr, threshold, predictions=predictions) for attr in sensitive_attr)
     if extras is None or not sensitive_attr or sensitive_attr not in extras.columns:
         return "Fairness report skipped (no sensitive_attr configured)."
     extras = extras.iloc[np.flatnonzero(valid)].copy()
@@ -118,13 +119,10 @@ def fairness_report(y_true, oof_proba, extras: pd.DataFrame, sensitive_attr: str
     df["y_pred_model"] = ((oof_proba >= threshold).astype(int) if predictions is None
                           else np.asarray(predictions)[valid].astype(int))
     predictors = [("Our model", "y_pred_model")]
-    if "score_text" in df.columns:
-        df["y_pred_compas"] = (df["score_text"] != "Low").astype(int)
-        predictors.append(("COMPAS's own score", "y_pred_compas"))
 
     lines = [
-        f"False positive rate by {sensitive_attr} (development set, out-of-fold)",
-        "(share of people who did NOT reoffend, but were predicted to)",
+        f"False positive rate by {sensitive_attr} (evaluated rows)",
+        "(share of actual negatives predicted as positive)",
         "",
     ]
     for label, col in predictors:
@@ -134,7 +132,7 @@ def fairness_report(y_true, oof_proba, extras: pd.DataFrame, sensitive_attr: str
             if len(negatives) == 0:
                 continue
             fpr = (negatives[col] == 1).mean()
-            lines.append(f"    {group:<20s} FPR = {fpr:.2f}  (n={len(negatives)})")
+            lines.append(f"    {str(group):<20s} FPR = {fpr:.2f}  (n={len(negatives)})")
         lines.append("")
     return "\n".join(lines)
 

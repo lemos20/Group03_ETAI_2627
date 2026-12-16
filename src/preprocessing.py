@@ -1,32 +1,30 @@
 """
-Preprocessing: rule-based cleaning, training-only de-duplication, the feature/target split,
-the leak-safe preprocessor and the development/test split.
+Rule-based cleaning, feature engineering, target separation and temporal splitting.
 
-`clean_dataset` and `split_features_target` learn nothing from the data, so they are safe on
-any rows, including label-free data to predict. Everything learned from data (imputation,
-encoding, scaling) lives in `build_preprocessor`, inside the model Pipeline.
+Row-local transformations are shared by training and external preparation. Learned
+scaling, imputation and encoding are fitted inside the model pipeline, alongside
+optional historical repeat features, anomaly scoring and feature selection. Temporal
+splits enforce a gap covering the prediction horizon.
 """
 import numpy as np
 import pandas as pd
 from sklearn.compose import ColumnTransformer
 from sklearn.pipeline import Pipeline
 from sklearn.impute import SimpleImputer
-from sklearn.model_selection import StratifiedKFold  # TargetEncoder internal cross-fitting only
 from sklearn.preprocessing import (
-    OneHotEncoder, OrdinalEncoder, TargetEncoder, StandardScaler, MinMaxScaler, RobustScaler,
+    OneHotEncoder, OrdinalEncoder, StandardScaler, MinMaxScaler, RobustScaler,
 )
 from category_encoders import CountEncoder
 from sklearn.impute import KNNImputer
 from sklearn.experimental import enable_iterative_imputer
 from sklearn.impute import IterativeImputer
 from sklearn.ensemble import RandomForestRegressor
-
-from sklearn.base import TransformerMixin, BaseEstimator
-from sklearn.ensemble import IsolationForest
-from sklearn.neighbors import LocalOutlierFactor
-
 from src.data import prepare_transaction_features
 from src.customer_enrichment import enrich_with_customers
+from sklearn.base import TransformerMixin, BaseEstimator
+from sklearn.utils.validation import check_is_fitted
+from sklearn.ensemble import IsolationForest
+from sklearn.neighbors import LocalOutlierFactor
 
 
 def flag_invalid_values(df: pd.DataFrame, rules: dict) -> pd.DataFrame:
@@ -107,16 +105,20 @@ def add_missingness_indicators(df: pd.DataFrame, mnar_indicator_sources: list) -
     return out
 
 
-def split_features_target(df: pd.DataFrame, data_config: dict, mnar_indicator_sources: list):
+def split_features_target(df: pd.DataFrame, data_config: dict, mnar_indicator_sources: list = None):
     """
-    Returns (X, y, extras). `extras` holds the columns kept out of the features for auditing
-    (the sensitive attribute and COMPAS's own score). On label-free data `y` is None.
+    Add configured missingness flags and return (X, y, extras).
+
+    Exclude the target, configured drop columns and sensitive attributes from X, except
+    customer_id and the date column, which are retained for historical feature generation.
+    The preprocessor selects the actual model inputs. extras contains available sensitive
+    attributes and purchase dates for auditing and splitting. y is None on label-free data.
     """
     target = data_config["target"]
     sensitive_attr = data_config.get("sensitive_attr")
     drop_columns = data_config.get("drop_columns", [])
 
-    df = add_missingness_indicators(df, mnar_indicator_sources)
+    df = add_missingness_indicators(df, mnar_indicator_sources or [])
     y = df[target] if target in df.columns else None
 
     if isinstance(sensitive_attr, list): # To avoid errors in case sensitive attributes is empty
@@ -131,7 +133,6 @@ def split_features_target(df: pd.DataFrame, data_config: dict, mnar_indicator_so
     extras_cols = [
         c for c in [
             *sensitive_cols,
-            "score_text",
             date_column
         ]
         if c in df.columns
@@ -140,6 +141,7 @@ def split_features_target(df: pd.DataFrame, data_config: dict, mnar_indicator_so
     extras = df[extras_cols].copy() if extras_cols else None
 
     always_drop = set(drop_columns) | {target} | set(sensitive_cols)
+    always_drop -= {"customer_id", date_column}
     feature_cols = [c for c in df.columns if c not in always_drop]
     return df[feature_cols], y, extras
 
@@ -150,7 +152,7 @@ _ENCODERS = {
     "onehot": lambda seed: OneHotEncoder(handle_unknown="ignore", sparse_output=False),
     "ordinal": lambda seed: OrdinalEncoder(handle_unknown="use_encoded_value", unknown_value=-1),
     "count": lambda seed: CountEncoder(handle_unknown=0, handle_missing=0),
-    "target": lambda seed: TargetEncoder(target_type="binary", cv=StratifiedKFold(5, shuffle=True, random_state=seed)),
+    "target": lambda seed: TemporalTargetEncoder(),
 }
 
 _NUMERIC_IMPUTERS = {
@@ -163,6 +165,114 @@ _NUMERIC_IMPUTERS = {
                                         random_state=seed, n_jobs=-1),
         max_iter=cfg.get("max_iter", 10), random_state=seed),
 }
+
+class HistoricalRepeatFeatures(TransformerMixin, BaseEstimator):
+    """Use only fitted training labels strictly mature before each query date."""
+
+    def __init__(self, alpha=2, horizon_days=90, include_missing_in_prior=False):
+        self.alpha = alpha
+        self.horizon_days = horizon_days
+        self.include_missing_in_prior = include_missing_in_prior
+
+    def fit(self, X, y):
+        if self.alpha < 0 or self.horizon_days < 90:
+            raise ValueError("Invalid historical repeat configuration.")
+        history = X[["customer_id", "purchase_date"]].copy()
+        history["purchase_date"] = pd.to_datetime(history["purchase_date"], errors="coerce")
+        history["target"] = np.asarray(y)
+        required = ["purchase_date", "target"]
+        if not self.include_missing_in_prior:
+            required.append("customer_id")
+        history = history.dropna(subset=required)
+        history["available_date"] = history["purchase_date"] + pd.Timedelta(days=self.horizon_days)
+        history = history.sort_values("available_date")
+        self.global_dates_ = history["available_date"].to_numpy(dtype="datetime64[ns]")
+        self.global_sums_ = np.cumsum(history["target"].to_numpy(dtype=float))
+        self.customer_history_ = {
+            customer: (group["available_date"].to_numpy(dtype="datetime64[ns]"),
+                       np.cumsum(group["target"].to_numpy(dtype=float)))
+            for customer, group in history.groupby("customer_id")
+        }
+        self.feature_names_in_ = np.asarray(X.columns, dtype=object)
+        return self
+
+    def transform(self, X):
+        out = X.copy()
+        dates = pd.to_datetime(out["purchase_date"], errors="coerce").to_numpy(dtype="datetime64[ns]")
+        counts = np.zeros(len(out), dtype=int)
+        rates = np.full(len(out), 0.5)
+        for i, (customer, date) in enumerate(zip(out["customer_id"], dates)):
+            if np.isnat(date):
+                continue
+            k = np.searchsorted(self.global_dates_, date, side="left")
+            prior = self.global_sums_[k - 1] / k if k else 0.5
+            n, s = 0, 0.0
+            if pd.notna(customer) and customer in self.customer_history_:
+                customer_dates, customer_sums = self.customer_history_[customer]
+                n = np.searchsorted(customer_dates, date, side="left")
+                if n:
+                    s = customer_sums[n - 1]
+            counts[i] = n
+            rates[i] = (s + self.alpha * prior) / (n + self.alpha) if n + self.alpha else prior
+        out["historical_repeat_count"] = counts
+        out["historical_repeat_rate_smoothed"] = rates
+        return out
+
+    def get_feature_names_out(self, input_features=None):
+        if input_features is None:
+            input_features = self.feature_names_in_
+        return np.append(np.asarray(input_features, dtype=object),
+                         ["historical_repeat_count", "historical_repeat_rate_smoothed"])
+
+
+class TemporalTargetEncoder(TransformerMixin, BaseEstimator):
+    """Encode binary target rates using only fitted labels mature before each row.
+
+    The input includes the purchase date solely for temporal lookup. Missing
+    and unseen categories use the date-specific global prior (0.5 when no
+    labels are mature). The output contains only encoded categorical columns.
+    """
+
+    def __init__(self, alpha=10.0, horizon_days=90, date_column="purchase_date"):
+        self.alpha = alpha
+        self.horizon_days = horizon_days
+        self.date_column = date_column
+
+    def _history_input(self, X, column):
+        return pd.DataFrame({
+            "customer_id": X[column],
+            "purchase_date": X[self.date_column],
+        }, index=X.index)
+
+    def fit(self, X, y):
+        if not np.isfinite(self.alpha) or self.alpha < 0:
+            raise ValueError("Temporal target encoding alpha must be finite and non-negative.")
+        target = np.asarray(y)
+        if target.shape != (len(X),) or not np.isin(target, [0, 1]).all():
+            raise ValueError("TemporalTargetEncoder requires a binary 0/1 target.")
+        self.feature_names_in_ = np.asarray(X.columns, dtype=object)
+        self.n_features_in_ = X.shape[1]
+        self.columns_ = [col for col in X.columns if col != self.date_column]
+        self.encoders_ = {}
+        for col in self.columns_:
+            self.encoders_[col] = HistoricalRepeatFeatures(
+                alpha=self.alpha, horizon_days=self.horizon_days,
+                include_missing_in_prior=True,
+            ).fit(self._history_input(X, col), target)
+        return self
+
+    def transform(self, X):
+        check_is_fitted(self, "encoders_")
+        out = pd.DataFrame(index=X.index)
+        for col, encoder in self.encoders_.items():
+            encoded = encoder.transform(self._history_input(X, col))
+            out[col] = encoded["historical_repeat_rate_smoothed"].to_numpy()
+        return out
+
+    def get_feature_names_out(self, input_features=None):
+        check_is_fitted(self, "encoders_")
+        return np.asarray(self.columns_, dtype=object)
+
 
 class AnomalyScore(TransformerMixin, BaseEstimator):
     """
@@ -206,39 +316,107 @@ class AnomalyScore(TransformerMixin, BaseEstimator):
         return np.append(np.asarray(input_features, dtype=object), "anomaly_score")
 
 
-def build_preprocessor(preprocessing_config: dict) -> ColumnTransformer:
+def build_preprocessor(preprocessing_config: dict, prediction_horizon_days=90,
+                       date_column="purchase_date") -> ColumnTransformer:
     """
-    Builds the unfitted ColumnTransformer described by `preprocessing_config`: scaling and
-    imputation for numeric columns (scaled first, so distance-based imputers compare columns
-    on one scale; scalers ignore NaN when fitting), imputation and encoding for categorical
-    ones, and the missingness flags passed through. Every encoder tolerates unseen categories.
+    Build an unfitted ColumnTransformer using the configured feature lists.
+
+    Numeric inputs are scaled before imputation; categorical inputs are imputed before
+    encoding, using a default encoder and optional grouped overrides. Temporal target
+    encoding instead preserves missing categories and uses the purchase date for lookup.
+    Missingness flags pass through unchanged. Unlisted columns are dropped.
     """
     imputation = preprocessing_config.get("imputation", {})
     scaler_factory = _SCALERS[preprocessing_config["scaler"]]
     scaler = scaler_factory() if callable(scaler_factory) else scaler_factory
-    encoder = _ENCODERS[preprocessing_config["encoder"]](preprocessing_config.get("random_state"))
+
+    encoder_name = preprocessing_config["encoder"]
+    seed = preprocessing_config.get("random_state")
+    if encoder_name not in _ENCODERS:
+        raise ValueError(f"Unknown encoder: {encoder_name}. Options: {list(_ENCODERS)}")
+
     numeric_strategy = imputation.get("numeric_strategy", "median")
+
     if numeric_strategy not in _NUMERIC_IMPUTERS:
-        raise ValueError(f"Unknown numeric_strategy: {numeric_strategy}. Options: {list(_NUMERIC_IMPUTERS)}")
+        raise ValueError(
+            f"Unknown numeric_strategy: {numeric_strategy}. "
+            f"Options: {list(_NUMERIC_IMPUTERS)}"
+        )
 
     numeric_pipeline = Pipeline([
         ("scale", scaler),
-        ("impute", _NUMERIC_IMPUTERS[numeric_strategy](imputation, preprocessing_config.get("random_state"))),
+        ("impute", _NUMERIC_IMPUTERS[numeric_strategy](imputation, seed)),
     ])
-    categorical_pipeline = Pipeline([
-        ("impute", SimpleImputer(strategy=imputation.get("categorical_strategy", "most_frequent"))),
-        ("encode", encoder),
-    ])
-    indicator_cols = [f"{c}_was_missing" for c in preprocessing_config.get("mnar_indicator_sources", [])]
 
-    return ColumnTransformer([
+    categorical_strategy = imputation.get(
+        "categorical_strategy", "most_frequent"
+    )
+
+    categorical_features = preprocessing_config["categorical_features"]
+    overrides = {}
+    for name, columns in (preprocessing_config.get("encoder_overrides") or {}).items():
+        if name not in _ENCODERS:
+            raise ValueError(f"Unknown encoder: {name}. Options: {list(_ENCODERS)}")
+        if not isinstance(columns, list):
+            raise ValueError(f"encoder_overrides.{name} must be a list.")
+        for col in columns:
+            if col not in categorical_features:
+                raise ValueError(f"Encoder override for unconfigured categorical feature: {col}")
+            if col in overrides:
+                raise ValueError(f"Multiple encoder overrides for feature: {col}")
+            overrides[col] = name
+
+    groups = {}
+    for col in categorical_features:
+        groups.setdefault(overrides.get(col, encoder_name), []).append(col)
+
+    transformers = [
         ("numeric", numeric_pipeline, preprocessing_config["numeric_features"]),
-        ("categorical", categorical_pipeline, preprocessing_config["categorical_features"]),
-        ("indicators", "passthrough", indicator_cols),
-    ])
+    ]
+
+    for name, columns in groups.items():
+        encoder = _ENCODERS[name](seed)
+        transformer_name = "categorical" if name == encoder_name else f"categorical_{name}"
+        if name == "target":
+            if date_column in columns:
+                raise ValueError("The temporal lookup date cannot itself be a target-encoded feature.")
+            encoder.set_params(
+                alpha=(preprocessing_config.get("target_encoding") or {}).get("alpha", 10.0),
+                horizon_days=prediction_horizon_days,
+                date_column=date_column,
+            )
+            transformers.append((transformer_name, encoder, columns + [date_column]))
+            continue
+
+        imputer = SimpleImputer(strategy=categorical_strategy)
+
+        if name == "count":
+            # CountEncoder must also encode numeric categorical columns.
+            imputer = SimpleImputer(
+                strategy=categorical_strategy, keep_empty_features=True
+            ).set_output(transform="pandas")
+            encoder.set_params(cols=columns)
+
+        categorical_pipeline = Pipeline([
+            ("impute", imputer),
+            ("encode", encoder),
+        ])
+        transformers.append((transformer_name, categorical_pipeline, columns))
+
+    # Missingness indicators
+    indicator_cols = [
+        f"{c}_was_missing"
+        for c in preprocessing_config.get("mnar_indicator_sources", [])
+    ]
+
+    transformers.append(
+        ("indicators", "passthrough", indicator_cols)
+    )
+
+    return ColumnTransformer(transformers)
 
 def split_dev_test(X, y, extras, config):
-    """Reserve a temporal holdout; only mature training labels are eligible."""
+    """Return development and optional temporal holdout sets, respecting label maturity and the configured gap."""
     test_config = config.get("test_set") or {}
     if not test_config.get("enabled", True):
         date_column = config["data"]["date_column"]
@@ -484,11 +662,3 @@ def build_submission(df: pd.DataFrame, predictions, config: dict) -> pd.DataFram
         id_column: df[id_column].to_numpy(),
         config["data"]["target"]: values.astype(int),
     })
-
-
-
-
-
-
-
-
