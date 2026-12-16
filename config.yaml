@@ -53,7 +53,9 @@ preprocessing:
     onehot: []
     ordinal: []
     count: []
-    target: []
+    target: []  # Temporal target encoding; only labels mature before the purchase date.
+  target_encoding:
+    alpha: 10.0  # Smoothing strength towards the date-specific global repeat rate.
   scaler: "standard"     # scored on accuracy across 15 repeated splits -- see 02_preprocessing.ipynb's grid + paired check
   imputation:
     numeric_strategy: "knn"

@@ -172,8 +172,14 @@ def main():
           f"Tuning: {'on' if tuning_enabled else 'off'}")
 
     cache_dir = tempfile.mkdtemp(prefix="pipeline_cache_")
-    pipeline = build_pipeline(config["preprocessing"], config["model"], selection_config, memory=cache_dir, anomaly_config=config.get("anomaly_config"))
-    floor_pipeline = build_pipeline(config["preprocessing"], {"type": "dummy"})
+    temporal_encoding = {
+        "prediction_horizon_days": config["data"]["prediction_horizon_days"],
+        "date_column": config["data"]["date_column"],
+    }
+    pipeline = build_pipeline(config["preprocessing"], config["model"], selection_config,
+                              memory=cache_dir, anomaly_config=config.get("anomaly_config"),
+                              **temporal_encoding)
+    floor_pipeline = build_pipeline(config["preprocessing"], {"type": "dummy"}, **temporal_encoding)
 
     print("\n[2/4] Cross-validation (dummy + model)", flush=True)
 
