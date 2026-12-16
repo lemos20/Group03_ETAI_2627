@@ -45,6 +45,7 @@ customer_join:
   columns:
     - "commercial_region"
     - "customer_since_year"
+    - "company_name"
 
 preprocessing:
   random_state: 42  # Seed for stochastic encoders and imputers.
@@ -53,8 +54,12 @@ preprocessing:
     onehot: []
     ordinal: []
     count: []
-    target: []
-  scaler: "standard"     # scored on accuracy across 15 repeated splits -- see 02_preprocessing.ipynb's grid + paired check
+    target:  # Temporal target encoding; only labels mature before the purchase date.
+      - "company_name"
+      - "commercial_region"
+  target_encoding:
+    alpha: 10  # Smoothing strength towards the date-specific global repeat rate.
+  scaler: "none"
   imputation:
     numeric_strategy: "knn"
     categorical_strategy: "most_frequent"
@@ -64,6 +69,7 @@ preprocessing:
     enabled: true
     alpha: 2
     horizon_days: 90  
+ 
   
   numeric_features:
     - "Total a Pagar"
@@ -94,7 +100,7 @@ preprocessing:
     - "spend_180d"
     - "purchase_count_365d"
     - "spend_365d"
-    - "years_since_customer_start"
+#    - "years_since_customer_start"
     - "custo_zero"
     - "custo_superior_liquido"
     - "recency_ratio"
@@ -120,9 +126,10 @@ preprocessing:
     - "payment_type"
     - "salesperson"
     - "warehouse"            
-    - "document_series"      
+   # - "document_series"      
     - "invoice_grupo"        
     - "commercial_region"
+    - "company_name"
     - "purchase_month"
     - "purchase_weekday"
 
