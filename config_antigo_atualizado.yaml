@@ -1,0 +1,277 @@
+# Baseline pipeline configuration.
+# Nothing here is hardcoded in the source files below -- everything tunable lives in this one place.
+
+data:
+  path: "data/raw/train.csv"
+  target: "repeat_purchase_90d"
+  sensitive_attr: []
+  drop_columns: ["ID", "customer_id", "purchase_date", "spend_next_90d"]
+  date_column: "purchase_date"
+  prediction_horizon_days: 90
+  final_training_cutoff: "2025-05-24"
+
+test_set:
+  enabled: false
+  method: "temporal"
+  validation_start: "2024-08-27"
+  validation_end: "2025-02-23"
+
+cv:
+  method: "expanding_window"
+  n_splits: 6
+  train_size: 2500
+  gap_days: 90
+  validation_days: 90
+  n_jobs: -1
+  metrics: ["roc_auc", "f1", "precision", "recall", "accuracy"]
+  selection_metric: "f1"
+
+diagnostics:
+  id_column: "ID"
+  numeric_text_columns: []
+  placeholder_tokens: ["-", "?", "n/a", "N/A", "na", "NA", ""]
+  validity_rules: {}
+  canonical_categories: {}
+  redundant_columns: []
+
+cleaning:
+  enabled: true
+
+customer_join:
+  enabled: true
+  path: "data/raw/clientes.csv"
+  key: "customer_id"
+  columns:
+    - "country_or_region"
+    - "commercial_region"
+    - "municipality"
+    - "company_name"
+    - "customer_since_year"
+
+preprocessing:
+  encoder: "onehot"
+  scaler: "none"
+  imputation:
+    numeric_strategy: "median"
+    categorical_strategy: "most_frequent"
+  historical_repeat:
+    enabled: true
+    alpha: 2
+    horizon_days: 90
+  numeric_features:
+    - "Total a Pagar"
+    # - "Total Bruto"
+    - "Total Liquido"
+    - "Total Imp_"
+    - "Total Portes"
+    - "Total Desc_ Global"
+    - "Total Desc_ Linha"
+    - "Custo"
+    - "N_ Detalhes"
+    # - "invoice_count_current_purchase"
+    - "days_since_previous_purchase"
+    - "customer_tenure_days"
+    - "prior_purchase_count"
+    - "prior_total_spend"
+    - "prior_mean_purchase_value"
+    - "prior_std_purchase_value"
+    - "prior_min_purchase_value"
+    - "prior_max_purchase_value"
+    - "prior_mean_gap_days"
+    - "prior_std_gap_days"
+    - "purchase_count_30d"
+    - "spend_30d"
+    - "purchase_count_90d"
+    - "spend_90d"
+    - "purchase_count_180d"
+    - "spend_180d"
+    - "purchase_count_365d"
+    - "spend_365d"
+    - "years_since_customer_start"
+    - "custo_zero"
+    - "custo_superior_liquido"
+    - "recency_ratio"
+    - "spend_trend"
+    - "frequency_trend"
+    # Relative behavioural features
+    - "gap_cv"
+    - "purchase_value_cv"
+    - "frequency_per_30d"
+    # Financial ratios
+    - "discount_rate"
+    - "margin_rate"
+    - "recent_frequency_share"
+    - "recent_spend_share"
+    - "historical_repeat_count"
+    - "historical_repeat_rate_smoothed"
+  categorical_features:
+    - "payment_type"
+    - "salesperson"
+    - "warehouse"
+    - "document_series"
+    - "invoice_grupo"
+    - "commercial_region"
+    - "purchase_month"
+    - "purchase_weekday"
+
+model:
+  type: "xgboost"
+
+models:
+  dummy:
+    params:
+      strategy: prior
+      random_state: 42
+  logistic_regression:
+    params:
+      C: 1.0
+      solver: lbfgs
+      max_iter: 3000
+      random_state: 42
+  decision_tree:
+    params:
+      criterion: gini
+      max_depth: 6
+      min_samples_split: 2
+      min_samples_leaf: 20
+      random_state: 42
+  random_forest:
+    params:
+      n_estimators: 200
+      max_depth: null
+      max_features: sqrt
+      min_samples_split: 2
+      min_samples_leaf: 5
+      random_state: 42
+      n_jobs: -1
+  oblique_random_forest:
+    params:
+      n_estimators: 100
+      n_components: 10
+      density: auto
+      max_depth: null
+      max_features: sqrt
+      min_samples_leaf: 1
+      random_state: 42
+      n_jobs: -1
+  adaboost:
+    params:
+      max_depth: 1
+      n_estimators: 100
+      learning_rate: 0.5
+      random_state: 42
+  gradient_boosting:
+    params:
+      n_estimators: 100
+      learning_rate: 0.1
+      max_depth: 3
+      min_samples_leaf: 1
+      subsample: 1.0
+      random_state: 42
+  hist_gradient_boosting:
+    decision_threshold: 0.42
+    params:
+      max_iter: 180
+      learning_rate: 0.055
+      max_depth: 2
+      max_leaf_nodes: 31
+      min_samples_leaf: 115
+      l2_regularization: 0.75
+      max_features: 0.70
+      early_stopping: false
+      random_state: 42
+  naive_bayes:
+    params:
+      var_smoothing: 1.0e-9
+  xgboost:
+    decision_threshold: 0.40
+    params:
+      objective: binary:logistic
+      eval_metric: logloss
+      tree_method: hist
+      n_estimators: 303
+      learning_rate: 0.0331132
+      max_depth: 3
+      min_child_weight: 3
+      subsample: 0.85
+      colsample_bytree: 0.85
+      reg_lambda: 1.59693
+      reg_alpha: 2.94334
+      gamma: 0.1
+      random_state: 42
+      n_jobs: 1
+
+tuning:
+  enabled: false
+  n_trials: 200
+  n_splits: 3
+  n_jobs: 1
+  train_size: 700
+  validation_days: 90
+  random_state: 42
+  search_spaces:
+    decision_tree:
+      model__max_depth: {type: int, low: 1, high: 20}
+      model__min_samples_leaf: {type: int, low: 1, high: 200, log: true}
+      model__criterion: {type: categorical, choices: ["gini", "entropy"]}
+    logistic_regression:
+      model__C: {type: float, low: 0.0001, high: 100, log: true}
+    random_forest:
+      model__max_depth: {type: int, low: 2, high: 30}
+      model__min_samples_leaf: {type: int, low: 1, high: 200, log: true}
+      model__max_features: {type: categorical, choices: ["sqrt", 0.5, 1.0]}
+    oblique_random_forest:
+      model__estimator__tree__max_depth: {type: int, low: 2, high: 30}
+      model__estimator__tree__min_samples_leaf: {type: int, low: 1, high: 200, log: true}
+      model__estimator__project__n_components: {type: int, low: 3, high: 10}
+    adaboost:
+      model__estimator__max_depth: {type: int, low: 1, high: 8}
+      model__n_estimators: {type: int, low: 25, high: 400, log: true}
+      model__learning_rate: {type: float, low: 0.01, high: 1.0, log: true}
+    gradient_boosting:
+      model__max_depth: {type: int, low: 1, high: 8}
+      model__n_estimators: {type: int, low: 25, high: 400, log: true}
+      model__learning_rate: {type: float, low: 0.01, high: 1.0, log: true}
+    hist_gradient_boosting:
+      model__max_iter: {type: int, low: 120, high: 300}
+      model__learning_rate: {type: float, low: 0.035, high: 0.09, log: true}
+      model__max_depth: {type: int, low: 1, high: 2}
+      model__min_samples_leaf: {type: int, low: 60, high: 150}
+      model__l2_regularization: {type: float, low: 0.05, high: 2.0, log: true}
+      model__max_features: {type: float, low: 0.55, high: 0.85}
+      decision_threshold: {type: float, low: 0.35, high: 0.48}
+    naive_bayes:
+      model__var_smoothing: {type: float, low: 1e-12, high: 1e-6, log: true}
+    xgboost:
+      model__n_estimators: {type: int, low: 150, high: 450}
+      model__learning_rate: {type: float, low: 0.02, high: 0.08, log: true}
+      model__max_depth: {type: int, low: 2, high: 4}
+      model__min_child_weight: {type: int, low: 2, high: 15}
+      model__subsample: {type: float, low: 0.75, high: 1.0}
+      model__colsample_bytree: {type: float, low: 0.65, high: 1.0}
+      model__reg_lambda: {type: float, low: 0.5, high: 10.0, log: true}
+      model__reg_alpha: {type: float, low: 0.0, high: 5.0}
+      model__gamma: {type: float, low: 0.0, high: 0.5}
+      decision_threshold: {type: float, low: 0.30, high: 0.48}
+
+feature_selection:
+  enabled: false
+  min_votes: 2
+  random_state: 42
+  search_space:
+    select__min_votes: {type: int, low: 1, high: 3}
+
+anomaly_config:
+  "method": "isolation_forest"
+  "n_neighbors": 20
+  "random_state": 42
+
+testing:
+  enabled: true
+  path: "data/raw/test.csv"
+  predictions_output: "results/submission2.csv"
+
+output:
+  results_dir: "results"
+  scoreboard: "results/runs.csv"
+  model_path: "models/model.joblib"

@@ -1,6 +1,6 @@
-/models
-/results
-/src/__pycache__
-
+/models/
+/results/
 __pycache__/
 *.py[cod]
+/.venv/
+.DS_Store

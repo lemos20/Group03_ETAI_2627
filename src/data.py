@@ -1,12 +1,10 @@
-"""Data loading and cleaning
-This module REPAIRS the data. What is wrong with it is decided by the read-only functions of
-``data_diagnosis.py``, which return masks and reports and are also used by the notebooks and the tests.
+"""Data loading and deterministic cleaning.
 
-Every rule below was derived and checked in ``notebooks/01_data_cleaning.ipynb``.
-The rules use only (a) the row being cleaned and (b) the customer's *earlier*
-purchases found in a ``history`` table built from the training data. They never
-use the targets and never look at other rows of the data being cleaned, so the
-same code can repair rows when an appropriate earlier-purchase history is available.
+Diagnosis helpers in data_diagnosis.py identify inconsistencies and audit repairs.
+The training workflow builds an in-memory purchase history and repairs historical
+fields using row-local identities and earlier purchase records, without target labels.
+See notebooks/01_cleaning.ipynb for the cleaning workflow. External prediction uses
+prepare_transaction_features rather than historical reconstruction.
 """
 import pandas as pd
 import numpy as np
@@ -274,13 +272,14 @@ def clean_data(df: pd.DataFrame, history: pd.DataFrame | None = None, cfg: dict 
     """Apply every cleaning rule to raw purchase rows.
 
     Args:
-        df: raw rows (training data without the empty rows, ``test.csv`` or one new
-            purchase). Must contain the columns in ``REQUIRED_COLUMNS``. Rows are never
-            dropped and the index is preserved.
-        history: table from :func:`build_history` with the customer's earlier purchases
-            (always built from the training data). If ``None`` it is built from ``df``
-            itself, which is the right choice when cleaning the training set.
-        cfg: optional overrides for ``DEFAULT_SETTINGS`` (the ``cleaning`` section of config.yaml).
+        df: raw purchase rows containing REQUIRED_COLUMNS. The training workflow
+            removes empty rows before calling this function. This function preserves rows
+            and their index.
+        history: lookup from build_history; if None, build it from df. The training
+            workflow uses this lookup in memory. External prediction does not call
+            this function.
+        cfg: optional overrides for DEFAULT_SETTINGS; the current training entry point
+            uses the defaults.
 
     Returns:
         A cleaned copy. Values that cannot be recovered stay NaN (the modelling pipeline
