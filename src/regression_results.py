@@ -27,9 +27,16 @@ def save_regression_table(path, table, *, index=False):
     table.to_csv(_regression_output_path(path), index=index)
 
 
-def save_regression_pipeline(path, pipeline):
-    """Save the latest fitted regression pipeline."""
-    joblib.dump(pipeline, _regression_output_path(path))
+def save_regression_pipeline(path, pipeline, *, config, history, run):
+    """Save the fitted regressor together with its prediction settings."""
+    artifact = {
+        "pipeline": pipeline,
+        "config": config,
+        "history": history,
+        "run": run,
+        "model_type": config["regression"]["model"]["type"],
+    }
+    joblib.dump(artifact, _regression_output_path(path))
 
 
 def save_regression_run(results_dir, run, config, report_text):
@@ -333,3 +340,4 @@ def print_regression_scoreboard(runs, metric, fingerprint):
         ].to_string(index=False),
         flush=True,
     )
+

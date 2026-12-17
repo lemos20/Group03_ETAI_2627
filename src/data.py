@@ -3,8 +3,7 @@
 Diagnosis helpers in data_diagnosis.py identify inconsistencies and audit repairs.
 The training workflow builds an in-memory purchase history and repairs historical
 fields using row-local identities and earlier purchase records, without target labels.
-See notebooks/01_cleaning.ipynb for the cleaning workflow. External prediction uses
-prepare_transaction_features rather than historical reconstruction.
+External prediction can reuse the history available at the training cutoff.
 """
 import pandas as pd
 import numpy as np
@@ -124,6 +123,12 @@ def build_history(df: pd.DataFrame, cfg: dict | None = None) -> pd.DataFrame:
 
     h["prior_max_clean"] = trusted
     return h[HISTORY_COLUMNS]
+
+def history_before_cutoff(history, cutoff):
+    """Keep only purchase records available before the model's training cutoff."""
+    if history is None:
+        return None
+    return history.loc[history[DATE_COL] < pd.Timestamp(cutoff)].copy()
 
 def _add_types_and_flags(out: pd.DataFrame, report: dict) -> None:
     """Integer counts, ``invoice_grupo`` and the cost flags; ``Custo`` becomes NaN when it was not recorded."""
@@ -275,9 +280,9 @@ def clean_data(df: pd.DataFrame, history: pd.DataFrame | None = None, cfg: dict 
         df: raw purchase rows containing REQUIRED_COLUMNS. The training workflow
             removes empty rows before calling this function. This function preserves rows
             and their index.
-        history: lookup from build_history; if None, build it from df. The training
-            workflow uses this lookup in memory. External prediction does not call
-            this function.
+        history: lookup from build_history; if None, build it from df. External
+            prediction supplies the saved history (or an empty lookup for legacy
+            models) so repairs never depend on other rows in the prediction batch.
         cfg: optional overrides for DEFAULT_SETTINGS; the current training entry point
             uses the defaults.
 

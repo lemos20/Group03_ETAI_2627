@@ -19,7 +19,7 @@ from sklearn.impute import KNNImputer
 from sklearn.experimental import enable_iterative_imputer
 from sklearn.impute import IterativeImputer
 from sklearn.ensemble import RandomForestRegressor
-from src.data import prepare_transaction_features
+from src.data import build_history, clean_data, prepare_transaction_features
 from src.customer_enrichment import enrich_with_customers
 from sklearn.base import TransformerMixin, BaseEstimator
 from sklearn.utils.validation import check_is_fitted
@@ -671,8 +671,12 @@ def add_engineered_features(
     return out
 
 
-def prepare_external_data(df: pd.DataFrame, config: dict):
-    """Prepare external rows without historical reconstruction or row removal."""
+def prepare_external_data(df: pd.DataFrame, config: dict, *, history=None, feature_builder=None):
+    """Apply training preparation to external rows without removing or refitting them.
+
+    Only the saved, earlier purchase records may be used for reconstruction.
+    Legacy artifacts without history still receive row-local cleaning.
+    """
     id_column = config["diagnostics"]["id_column"]
     if id_column not in df.columns:
         raise ValueError(f"External data is missing ID column: {id_column}")
@@ -680,7 +684,12 @@ def prepare_external_data(df: pd.DataFrame, config: dict):
     if ids.isna().any() or not ids.is_unique:
         raise ValueError("External IDs must be non-missing and unique.")
 
-    prepared = prepare_transaction_features(df)
+    if config.get("cleaning", {}).get("enabled", True):
+        if history is None:
+            history = build_history(df.iloc[:0])
+        prepared = clean_data(df, history=history)
+    else:
+        prepared = prepare_transaction_features(df)
     clean = clean_dataset(prepared, config["diagnostics"], config["data"])
     clean = enrich_with_customers(
         clean,
@@ -688,6 +697,8 @@ def prepare_external_data(df: pd.DataFrame, config: dict):
         date_col=config["data"]["date_column"],
     )
     clean = add_engineered_features(clean, date_col=config["data"]["date_column"])
+    if feature_builder is not None:
+        clean = feature_builder(clean)
     if id_column not in clean.columns or not clean[id_column].reset_index(drop=True).equals(ids):
         raise ValueError("External preparation changed the IDs or their order.")
     return split_features_target(

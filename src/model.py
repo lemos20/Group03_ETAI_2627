@@ -83,7 +83,7 @@ def build_pipeline(preprocessing_config: dict, model_config: dict, selection_con
         steps.append(("historical_repeat", HistoricalRepeatFeatures(
             alpha=historical_config.get("alpha", 2),
             horizon_days=historical_config.get("horizon_days", 90))))
-    steps.append(("prep", build_preprocessor(+
+    steps.append(("prep", build_preprocessor(
         preprocessing_config, prediction_horizon_days=prediction_horizon_days,
         date_column=date_column)))
     if anomaly_config and anomaly_config.get("method", "none") != "none":
@@ -127,3 +127,4 @@ class VoteSelector(SelectorMixin, BaseEstimator):
     def _get_support_mask(self):
         check_is_fitted(self, 'support_')
         return self.support_
+

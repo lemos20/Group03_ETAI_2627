@@ -21,7 +21,7 @@ import os
 import joblib
 
 from src.customer_enrichment import enrich_with_customers
-from src.data import load_data, drop_empty_rows, build_history, clean_data, prepare_transaction_features
+from src.data import load_data, drop_empty_rows, build_history, clean_data, prepare_transaction_features, history_before_cutoff
 from src.preprocessing import clean_dataset, drop_duplicate_rows, split_features_target, split_dev_test, build_cv, add_engineered_features, prepare_external_data, build_submission
 from src.model import build_pipeline
 from src.evaluate import cross_validate_pipeline, cv_report, oof_classification_report, fairness_report, build_scorers, corrected_paired_test, evaluate_holdout
@@ -73,6 +73,7 @@ def main():
     df_raw, _ = drop_empty_rows(df_raw)                       # training only: rows with every feature missing
     df_raw = df_raw.reset_index(drop=True)
     empty_removed = raw_count - len(df_raw)
+    history = None
     if config["cleaning"]["enabled"]:
         history = build_history(df_raw)
         df_repaired = clean_data(df_raw, history)
@@ -117,6 +118,7 @@ def main():
     holdout_enabled = (config.get("test_set") or {}).get("enabled", True)
     holdout_start = (config["test_set"]["validation_start"] if holdout_enabled
                      else config["data"]["final_training_cutoff"])
+    prediction_history = history_before_cutoff(history, holdout_start)
     cv = build_cv(X_dev, y_dev, extras_dev, config, labels_known_by=holdout_start)
     dates = extras_dev[config["data"]["date_column"]].dt.normalize()
     split_lines = [f"Internal holdout: {'enabled' if holdout_enabled else 'disabled'}; "
@@ -293,7 +295,7 @@ def main():
     if ext_test_cfg.get("enabled", False):
         ext_path = ext_test_cfg["path"]
         df_ext_raw = load_data(ext_path)
-        X_ext, y_ext, extras_ext = prepare_external_data(df_ext_raw, config)
+        X_ext, y_ext, extras_ext = prepare_external_data(df_ext_raw, config, history=prediction_history)
         ext_pred = pipeline.predict(X_ext)
 
         if y_ext is not None:
@@ -356,6 +358,8 @@ def main():
         "model_type": model_type,
         "selection_metric": selection_metric,
         "cv_mean": float(final_scores["validation"].mean()),
+        "config": config,
+        "history": prediction_history,
     }
     joblib.dump(artifact, model_path)
 
