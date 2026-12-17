@@ -9,7 +9,6 @@ data:
   date_column: "purchase_date"
   prediction_horizon_days: 90
   final_training_cutoff: "2025-05-24"  # Earliest purchase date in external test.csv
- 
 
 test_set:
   enabled: false  # Reserve an internal holdout only when true
@@ -51,15 +50,23 @@ preprocessing:
   random_state: 42  # Seed for stochastic encoders and imputers.
   encoder: "onehot"  # Default for categorical features without an override.
   encoder_overrides:
-    onehot: []
-    ordinal: []
-    count: []
-    target:  # Temporal target encoding; only labels mature before the purchase date.
-      - "company_name"
-      - "commercial_region"
-  target_encoding:
-    alpha: 10  # Smoothing strength towards the date-specific global repeat rate.
-  scaler: "none"
+      onehot: []
+      ordinal: []
+      count: []
+      target:
+        - "salesperson"
+        - "commercial_region"
+      binary:
+        - "warehouse"
+      cyclical:
+        - "purchase_month"
+        - "purchase_weekday"
+
+  cyclical_periods:
+    purchase_month: 12
+    purchase_weekday: 7
+
+  scaler: "standard"     # scored on accuracy across 15 repeated splits -- see 02_preprocessing.ipynb's grid + paired check
   imputation:
     numeric_strategy: "knn"
     categorical_strategy: "most_frequent"
@@ -309,6 +316,15 @@ output:
   scoreboard: "results/runs.csv"
   model_path: "models/model.joblib"
 
+explain:
+  enabled: true
+  n_rows: 100
+  n_background: 30
+  max_display: 15
+  shap_permutations: 2
+  random_state: 42
+  ids: []  # Empty: explain the lowest and highest final-model predictions.  
+
 regression:
   target: spend_next_90d
   target_transform: none  # log1p | none
@@ -328,30 +344,9 @@ regression:
   #  validation_end: "2025-02-23"
 
   model:
-    type: hist_gradient_boosting #random_forest  # gradient_boosting #hist_gradient_boosting
+    type: xgboost #random_forest  # gradient_boosting #hist_gradient_boosting
 
   models:
-
-    ridge:
-      params:
-        alpha: 10.0
-        fit_intercept: true
-
-    linear_regression:
-      params:
-        fit_intercept: true
-    decision_tree:
-      params:
-        criterion: squared_error
-        max_depth: 6
-        min_samples_leaf: 20
-        random_state: 42
-    random_forest:
-      params:
-        n_estimators: 200
-        min_samples_leaf: 5
-        random_state: 42
-        n_jobs: 1
     oblique_random_forest:
       params:
         n_estimators: 100
@@ -360,12 +355,6 @@ regression:
         min_samples_leaf: 5
         random_state: 42
         n_jobs: 1
-    adaboost:
-      params:
-        max_depth: 3
-        n_estimators: 100
-        learning_rate: 0.5
-        random_state: 42
     gradient_boosting:
       params:
         n_estimators: 100
@@ -394,12 +383,11 @@ regression:
         colsample_bytree: 0.8
         reg_lambda: 5.0
         random_state: 42
-        n_jobs: 1
+        n_jobs: 1  
 
   preprocessing:
     random_state: 42
-    encoder: count
-
+    encoder: onehot
     encoder_overrides:
       onehot: []
       ordinal: []
@@ -407,14 +395,24 @@ regression:
       target:
         - "salesperson"
         - "commercial_region"
+      binary:
+        - "warehouse"
+      cyclical:
+        - "purchase_month"
+        - "purchase_weekday"
+
+    cyclical_periods:
+      purchase_month: 12
+      purchase_weekday: 7
 
     target_encoding:
       alpha: 10.0
 
-    scaler: standard
+    scaler: robust 
     imputation:
-      numeric_strategy: native
+      numeric_strategy: knn
       categorical_strategy: most_frequent  
+    mnar_indicator_sources: []
 
     numeric_features:
     - "Total a Pagar"
@@ -458,6 +456,12 @@ regression:
     - "margin_rate"
     - "recent_frequency_share"
     - "recent_spend_share"
+    #features regressao
+    #- "spend_rate_90d"
+    - "spend_rate_365d"
+    - "spend_rate_tenure"
+    #- "current_vs_mean_spend"
+    - "value_per_detail"
 
     categorical_features:
     - "payment_type"
@@ -489,7 +493,7 @@ regression:
 
   tuning:
     enabled: true
-    n_trials: 10
+    n_trials: 50
     n_splits: 3
     train_size: 700  # Used only when cv.method is sliding_window.
     validation_days: 90
@@ -497,33 +501,10 @@ regression:
     n_jobs: 1
     search_spaces:
 
-      ridge: #tirar
-          model__alpha: {type: float, low: 0.1, high: 5000.0, log: true}
-          model__fit_intercept: {type: categorical, choices: [true, false]}
-      
-      linear_regression: #tirar
-        model__fit_intercept: {type: categorical, choices: [true, false]}
-        model__positive: {type: categorical, choices: [false, true]}
-
-      decision_tree: #tirar
-        model__max_depth: {type: int, low: 2, high: 6}
-        model__min_samples_leaf: {type: int, low: 20, high: 100, log: true}
-        model__min_samples_split: {type: int, low: 20, high: 100}
-
-      random_forest: # tirar
-        model__max_depth: {type: categorical, choices: [3, 5, 8, 12]}
-        model__min_samples_leaf: {type: int, low: 10, high: 80}
-        model__max_features: {type: categorical, choices: [0.5, 0.8, 1.0]}
-
       oblique_random_forest:
         model__estimator__tree__max_depth: {type: categorical, choices: [null, 5, 10, 20]}
         model__estimator__tree__min_samples_leaf: {type: int, low: 2, high: 40}
         model__estimator__project__n_components: {type: int, low: 3, high: 10}
-
-      adaboost: #tirar
-        model__estimator__max_depth: {type: int, low: 1, high: 5}
-        model__n_estimators: {type: int, low: 50, high: 250}
-        model__learning_rate: {type: float, low: 0.03, high: 1.0, log: true}
 
       gradient_boosting:
         model__n_estimators: {type: int, low: 80, high: 300}
@@ -554,6 +535,16 @@ regression:
         model__subsample: {type: float, low: 0.75, high: 1.0}
         model__colsample_bytree: {type: float, low: 0.75, high: 1.0}
         model__reg_lambda: {type: float, low: 0.5, high: 20.0, log: true}
+
+  explain:
+    enabled: true
+    n_rows: 100
+    n_background: 30
+    max_display: 15
+    shap_permutations: 2
+    random_state: 42
+    ids: []  # Empty: explain the lowest and highest final-model predictions.
+
 
   output:
     results_dir: results/regression

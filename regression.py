@@ -18,7 +18,11 @@ from src.data import load_data, build_history, clean_data, drop_empty_rows, prep
 from src.customer_enrichment import enrich_with_customers
 from src.preprocessing import build_cv, clean_dataset, drop_duplicate_rows, split_dev_test, split_features_target, add_engineered_features
 from src.regression_model import build_regression_pipeline
-from src.regression_preprocessing import observed_regression_folds, merge_regression_preprocessing
+from src.regression_preprocessing import (
+    observed_regression_folds,
+    merge_regression_preprocessing,
+    add_regression_spend_features,
+)
 from src.regression_evaluate import regression_metrics, evaluate_regression_holdout, cross_validate_regression, selection_details
 from src.regression_results import save_regression_run, save_regression_pipeline, append_regression_scoreboard, print_regression_fold, summarize_regression_scores, regression_feature_table, build_regression_report, build_regression_scoreboard_row, print_regression_scoreboard
 from src.regression_tuning import SCORERS, nested_cross_validate_regression, tune_final_regression
@@ -35,6 +39,11 @@ def run_regression(config_path="config.yaml", *, model=None):
         config = yaml.safe_load(handle)
 
     reg = config["regression"]
+
+    explain_enabled = bool((reg.get("explain") or {}).get("enabled", False))
+    if explain_enabled:
+        from src.explain import check_shap_dependencies
+        check_shap_dependencies()
 
     # Allow regression to reserve its own holdout independently of main.py.
     # The shared split helper reads test_set at the top level, so adapt only
@@ -83,10 +92,18 @@ def run_regression(config_path="config.yaml", *, model=None):
             date_col=config["data"]["date_column"],
         )
 
-    frame = add_engineered_features(frame, date_col=config["data"]["date_column"])
+    
+    frame = add_engineered_features(
+        frame,
+        date_col=config["data"]["date_column"],
+    )
+
+    frame = add_regression_spend_features(frame)
 
     X, y_class, extras = split_features_target(
-        frame, config["data"], prep_config.get("mnar_indicator_sources", [])
+        frame,
+        config["data"],
+        prep_config.get("mnar_indicator_sources", []),
     )
 
     if config["data"]["target"] != "repeat_purchase_90d":
@@ -319,6 +336,24 @@ def run_regression(config_path="config.yaml", *, model=None):
     )
 
     runs = append_regression_scoreboard(scoreboard, row)
+
+    if explain_enabled:
+        from src.explain import explain_run
+
+        eligible_X = X_dev.iloc[final_idx]
+        row_ids = frame.loc[
+            eligible_X.index, config["diagnostics"]["id_column"]
+        ]
+        explanation_text = explain_run(
+            final_pipeline, eligible_X, config, run, row_ids,
+            task="regression",
+        )
+
+        with open(report_path, "a", encoding="utf-8") as handle:
+            handle.write("\n\n" + explanation_text)
+
+        print(explanation_text)
+
 
     print_regression_scoreboard(runs, metric, fingerprint)
 
