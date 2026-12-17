@@ -12,6 +12,8 @@ import pandas as pd
 from scipy import sparse
 from sklearn.compose import TransformedTargetRegressor
 from sklearn.preprocessing import OneHotEncoder
+from category_encoders import BinaryEncoder
+from src.preprocessing import CyclicalEncoder
 
 DEFAULTS = {
     "n_rows": 100, "n_background": 30, "max_display": 15,
@@ -46,32 +48,71 @@ def model_input(pipeline, X):
 
 
 def _feature_sources(pipeline):
-    """Map encoded and selected features back to their original input columns."""
+    """Map encoded and selected features to their original input columns."""
     inner = _inner(pipeline)
     prep = inner.named_steps["prep"]
     sources = []
+
     for _, transformer, columns in prep.transformers_:
         if isinstance(transformer, str) and transformer == "drop":
             continue
+
         columns = list(columns)
+
         if isinstance(transformer, str):
             sources.extend(columns)
             continue
+
         encoder = getattr(transformer, "named_steps", {}).get("encode")
+
         if isinstance(encoder, OneHotEncoder):
-            # Imputation can remove columns that were entirely missing at fit.
             encoded_columns = transformer[:-1].get_feature_names_out(columns)
-            for column, count in zip(encoded_columns, encoder._n_features_outs):
+
+            for column, count in zip(
+                encoded_columns, encoder._n_features_outs
+            ):
                 sources.extend([column] * int(count))
+
+        elif isinstance(encoder, BinaryEncoder):
+            source_by_bit = {
+                encoded_name: mapping["col"]
+                for mapping in encoder.mapping
+                for encoded_name in mapping["mapping"].columns
+            }
+            sources.extend(
+                source_by_bit[name]
+                for name in encoder.get_feature_names_out()
+            )
+
+        elif isinstance(encoder, CyclicalEncoder):
+            sources.extend(
+                column
+                for column in encoder.feature_names_in_
+                for _ in range(2)
+            )
+
         else:
-            sources.extend(transformer.get_feature_names_out(columns))
+            sources.extend(
+                transformer.get_feature_names_out(columns)
+            )
+
     if "anomaly" in inner.named_steps:
         sources.append("anomaly_score")
+
     if "select" in inner.named_steps:
-        sources = list(np.asarray(sources)[inner.named_steps["select"].get_support()])
+        sources = list(
+            np.asarray(sources)[
+                inner.named_steps["select"].get_support()
+            ]
+        )
+
     names = inner[:-1].get_feature_names_out()
+
     if len(sources) != len(names):
-        raise ValueError("Explanation feature names do not match model inputs.")
+        raise ValueError(
+            "Explanation feature names do not match model inputs."
+        )
+
     return list(sources)
 
 

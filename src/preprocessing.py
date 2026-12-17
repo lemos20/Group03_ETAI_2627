@@ -14,7 +14,7 @@ from sklearn.impute import SimpleImputer
 from sklearn.preprocessing import (
     OneHotEncoder, OrdinalEncoder, StandardScaler, MinMaxScaler, RobustScaler,
 )
-from category_encoders import CountEncoder
+from category_encoders import CountEncoder, BinaryEncoder
 from sklearn.impute import KNNImputer
 from sklearn.experimental import enable_iterative_imputer
 from sklearn.impute import IterativeImputer
@@ -153,6 +153,8 @@ _ENCODERS = {
     "ordinal": lambda seed: OrdinalEncoder(handle_unknown="use_encoded_value", unknown_value=-1),
     "count": lambda seed: CountEncoder(handle_unknown=0, handle_missing=0),
     "target": lambda seed: TemporalTargetEncoder(),
+    "binary": lambda seed: BinaryEncoder(handle_unknown="value", handle_missing="value"),
+    "cyclical": lambda seed: CyclicalEncoder(),
 }
 
 _NUMERIC_IMPUTERS = {
@@ -316,6 +318,43 @@ class AnomalyScore(TransformerMixin, BaseEstimator):
         return np.append(np.asarray(input_features, dtype=object), "anomaly_score")
 
 
+class CyclicalEncoder(TransformerMixin, BaseEstimator):
+    """Encode periodic numeric categories as sine and cosine coordinates."""
+
+    def __init__(self, periods=None):
+        self.periods = periods
+
+    def fit(self, X, y=None):
+        self.feature_names_in_ = np.asarray(X.columns, dtype=object)
+        self.n_features_in_ = X.shape[1]
+
+        for col in self.feature_names_in_:
+            period = (self.periods or {}).get(col)
+            if period is None or not np.isfinite(period) or period <= 0:
+                raise ValueError(f"Invalid cyclical period for {col}")
+
+        return self
+
+    def transform(self, X):
+        check_is_fitted(self, "feature_names_in_")
+        out = pd.DataFrame(index=X.index)
+
+        for col in self.feature_names_in_:
+            angle = 2 * np.pi * X[col].astype(float) / self.periods[col]
+            out[f"{col}_sin"] = np.sin(angle)
+            out[f"{col}_cos"] = np.cos(angle)
+
+        return out
+
+    def get_feature_names_out(self, input_features=None):
+        check_is_fitted(self, "feature_names_in_")
+        return np.asarray([
+            name
+            for col in self.feature_names_in_
+            for name in (f"{col}_sin", f"{col}_cos")
+        ], dtype=object)
+
+
 def build_preprocessor(preprocessing_config: dict, prediction_horizon_days=90,
                        date_column="purchase_date") -> ColumnTransformer:
     """
@@ -390,12 +429,17 @@ def build_preprocessor(preprocessing_config: dict, prediction_horizon_days=90,
 
         imputer = SimpleImputer(strategy=categorical_strategy)
 
-        if name == "count":
-            # CountEncoder must also encode numeric categorical columns.
+        if name in ("count", "binary", "cyclical"):
+            # Encode numeric categorical columns too, preserving column names.
             imputer = SimpleImputer(
                 strategy=categorical_strategy, keep_empty_features=True
             ).set_output(transform="pandas")
-            encoder.set_params(cols=columns)
+            if name in ("count", "binary"):
+                encoder.set_params(cols=columns)
+            else:
+                encoder.set_params(
+                    periods=preprocessing_config.get("cyclical_periods", {})
+                )
 
         categorical_pipeline = Pipeline([
             ("impute", imputer),

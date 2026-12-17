@@ -9,7 +9,6 @@ data:
   date_column: "purchase_date"
   prediction_horizon_days: 90
   final_training_cutoff: "2025-05-24"  # Earliest purchase date in external test.csv
- 
 
 test_set:
   enabled: false  # Reserve an internal holdout only when true
@@ -50,10 +49,22 @@ preprocessing:
   random_state: 42  # Seed for stochastic encoders and imputers.
   encoder: "onehot"  # Default for categorical features without an override.
   encoder_overrides:
-    onehot: []
-    ordinal: []
-    count: []
-    target: []
+      onehot: []
+      ordinal: []
+      count: []
+      target:
+        - "salesperson"
+        - "commercial_region"
+      binary:
+        - "warehouse"
+      cyclical:
+        - "purchase_month"
+        - "purchase_weekday"
+
+  cyclical_periods:
+    purchase_month: 12
+    purchase_weekday: 7
+
   scaler: "standard"     # scored on accuracy across 15 repeated splits -- see 02_preprocessing.ipynb's grid + paired check
   imputation:
     numeric_strategy: "knn"
@@ -330,7 +341,7 @@ regression:
   #  validation_end: "2025-02-23"
 
   model:
-    type: hist_gradient_boosting #random_forest  # gradient_boosting #hist_gradient_boosting
+    type: xgboost #random_forest  # gradient_boosting #hist_gradient_boosting
 
   models:
     oblique_random_forest:
@@ -369,12 +380,11 @@ regression:
         colsample_bytree: 0.8
         reg_lambda: 5.0
         random_state: 42
-        n_jobs: 1
+        n_jobs: 1  
 
   preprocessing:
     random_state: 42
     encoder: onehot
-
     encoder_overrides:
       onehot: []
       ordinal: []
@@ -382,6 +392,15 @@ regression:
       target:
         - "salesperson"
         - "commercial_region"
+      binary:
+        - "warehouse"
+      cyclical:
+        - "purchase_month"
+        - "purchase_weekday"
+
+    cyclical_periods:
+      purchase_month: 12
+      purchase_weekday: 7
 
     target_encoding:
       alpha: 10.0
@@ -523,7 +542,7 @@ regression:
     random_state: 42
     ids: []  # Empty: explain the lowest and highest final-model predictions.
 
-  
+
   output:
     results_dir: results/regression
     scoreboard: results/regression/runs.csv
