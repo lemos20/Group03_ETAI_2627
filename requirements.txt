@@ -9,3 +9,4 @@ category-encoders==2.11.2
 optuna==5.1.0
 xgboost==3.4.1
 scipy==1.18.1
+shap==0.54.1

@@ -7,6 +7,70 @@ from copy import deepcopy
 from sklearn.impute import SimpleImputer
 from sklearn.utils.validation import check_is_fitted
 
+
+
+
+REGRESSION_SPEND_FEATURES = [
+    "spend_rate_90d",
+    "spend_rate_365d",
+    "spend_rate_tenure",
+    "current_vs_mean_spend",
+    "value_per_detail",
+]
+
+
+def add_regression_spend_features(df: pd.DataFrame) -> pd.DataFrame:
+    """Add spend-rate and relative-purchase features for regression."""
+    out = df.copy()
+
+    if "spend_90d" in out.columns:
+        out["spend_rate_90d"] = (
+            pd.to_numeric(out["spend_90d"], errors="coerce") / 90.0
+        )
+
+    if "spend_365d" in out.columns:
+        out["spend_rate_365d"] = (
+            pd.to_numeric(out["spend_365d"], errors="coerce") / 365.0
+        )
+
+    if {"prior_total_spend", "customer_tenure_days"}.issubset(out.columns):
+        total_spend = pd.to_numeric(
+            out["prior_total_spend"], errors="coerce"
+        )
+        tenure = np.maximum(
+            pd.to_numeric(out["customer_tenure_days"], errors="coerce"),
+            1.0,
+        )
+        out["spend_rate_tenure"] = total_spend / tenure
+
+    if {"Total Liquido", "prior_mean_purchase_value"}.issubset(out.columns):
+        liquid = pd.to_numeric(out["Total Liquido"], errors="coerce")
+        mean_previous = pd.to_numeric(
+            out["prior_mean_purchase_value"], errors="coerce"
+        )
+        out["current_vs_mean_spend"] = np.where(
+            mean_previous > 0,
+            liquid / mean_previous,
+            np.nan,
+        )
+
+    if {"Total Liquido", "N_ Detalhes"}.issubset(out.columns):
+        liquid = pd.to_numeric(out["Total Liquido"], errors="coerce")
+        details = np.maximum(
+            pd.to_numeric(out["N_ Detalhes"], errors="coerce"),
+            1.0,
+        )
+        out["value_per_detail"] = liquid / details
+
+    present = [
+        column for column in REGRESSION_SPEND_FEATURES
+        if column in out.columns
+    ]
+    if present:
+        out[present] = out[present].replace([np.inf, -np.inf], np.nan)
+
+    return out
+
 def merge_regression_preprocessing(config):
     """Build regression preprocessing settings from the shared configuration.
 
@@ -140,48 +204,53 @@ class RegressionTemporalTargetEncoder(TransformerMixin, BaseEstimator):
         return np.asarray(self.columns_, dtype=object)
 
 
-def build_regression_preprocessor(config, prediction_horizon_days=90,
-                                  date_column="purchase_date"):
-    """Build the regression preprocessor using shared settings and regression
-    overrides. Exclude forbidden predictors and configure missing-value handling.
-    """
+def build_regression_preprocessor(
+    config,
+    prediction_horizon_days=90,
+    date_column="purchase_date",):
+    """Use shared preprocessing with regression target encoding."""
     reg = config["regression"]
-    selected = reg["model"]["type"]
     prep = merge_regression_preprocessing(config)
+
     numeric = list(prep["numeric_features"])
     categorical = list(prep["categorical_features"])
-    forbidden = {"ID", "customer_id", "purchase_date", "repeat_purchase_90d", "spend_next_90d",
-                 config["data"]["target"], reg["target"], config["data"]["date_column"],
-                 config["diagnostics"]["id_column"]}
+
+    forbidden = {
+        "ID",
+        "customer_id",
+        "purchase_date",
+        "repeat_purchase_90d",
+        "spend_next_90d",
+        config["data"]["target"],
+        reg["target"],
+        config["data"]["date_column"],
+        config["diagnostics"]["id_column"],}
+
     if forbidden.intersection(prep.get("mnar_indicator_sources", [])):
-        raise ValueError("Missingness indicators cannot be derived from targets, identifiers or dates")
-    if len(set(numeric + categorical)) != len(numeric + categorical) or forbidden.intersection(numeric + categorical):
-        raise ValueError("Predictor lists overlap or contain identifiers, dates or targets")
-    strategy = prep.get("imputation", {}).get("numeric_strategy", "median")
-    native = strategy in {"none", "native", "passthrough"}
-    if native and selected != "hist_gradient_boosting":
-        raise ValueError("Native NaNs are enabled only for HistGradientBoostingRegressor in this version")
-    if native:
-        prep.setdefault("imputation", {})["numeric_strategy"] = "median"
+        raise ValueError(
+            "Missingness indicators cannot be derived from "
+            "targets, identifiers or dates")
+
+    if (
+        len(set(numeric + categorical)) != len(numeric + categorical)
+        or forbidden.intersection(numeric + categorical)):
+        raise ValueError(
+            "Predictor lists overlap or contain identifiers, dates or targets")
+
     transformer = build_preprocessor(
-        prep, prediction_horizon_days=prediction_horizon_days,
-        date_column=date_column,
-    )
-    # Replace binary target encoders with regression encoders.
+        prep,
+        prediction_horizon_days=prediction_horizon_days,
+        date_column=date_column,)
+
     replacements = {}
     for name, encoder, columns in transformer.transformers:
         if isinstance(encoder, TemporalTargetEncoder):
             replacements[name] = RegressionTemporalTargetEncoder(
-                alpha=encoder.alpha, horizon_days=encoder.horizon_days,
-                date_column=encoder.date_column,
-            )
+                alpha=encoder.alpha,
+                horizon_days=encoder.horizon_days,
+                date_column=encoder.date_column,)
+
     transformer.set_params(**replacements)
-    if native:
-        transformer.set_params(numeric__impute="passthrough")
-    for name, imputer in transformer.get_params(deep=True).items():
-        if name.endswith("__impute") and hasattr(imputer, "get_params"):
-            if "keep_empty_features" in imputer.get_params():
-                imputer.set_params(keep_empty_features=True)
     return transformer
 
 

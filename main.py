@@ -55,6 +55,12 @@ def load_config(path: str = "config.yaml") -> dict:
 def main():
     config_file = sys.argv[1] if len(sys.argv) > 1 else "config.yaml"
     config = load_config(config_file)
+
+    explain_enabled = bool((config.get("explain") or {}).get("enabled", False))
+    if explain_enabled:
+        from src.explain import check_shap_dependencies
+        check_shap_dependencies()
+
     run = datetime.now().strftime("%Y%m%d_%H%M%S")
     model_type = config["model"]["type"]
 
@@ -352,6 +358,21 @@ def main():
         "cv_mean": float(final_scores["validation"].mean()),
     }
     joblib.dump(artifact, model_path)
+
+    if explain_enabled:
+        from src.explain import explain_run
+
+        row_ids = df_clean.loc[X_dev.index, config["diagnostics"]["id_column"]]
+        explanation_text = explain_run(
+            pipeline, X_dev, config, run, row_ids, task="classification",
+        )
+
+        with open(path, "a", encoding="utf-8") as handle:
+            handle.write("\n\n" + explanation_text)
+
+        print(explanation_text)
+
+
 
     # File Saving Summary and Run Info Printout
 
