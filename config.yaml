@@ -44,6 +44,7 @@ customer_join:
   columns:
     - "commercial_region"
     - "customer_since_year"
+    - "company_name"
 
 preprocessing:
   random_state: 42  # Seed for stochastic encoders and imputers.
@@ -75,6 +76,7 @@ preprocessing:
     enabled: true
     alpha: 2
     horizon_days: 90  
+ 
   
   numeric_features:
     - "Total a Pagar"
@@ -105,7 +107,7 @@ preprocessing:
     - "spend_180d"
     - "purchase_count_365d"
     - "spend_365d"
-    - "years_since_customer_start"
+#    - "years_since_customer_start"
     - "custo_zero"
     - "custo_superior_liquido"
     - "recency_ratio"
@@ -131,9 +133,10 @@ preprocessing:
     - "payment_type"
     - "salesperson"
     - "warehouse"            
-    - "document_series"      
+   # - "document_series"      
     - "invoice_grupo"        
     - "commercial_region"
+    - "company_name"
     - "purchase_month"
     - "purchase_weekday"
 
