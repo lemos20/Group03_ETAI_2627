@@ -72,8 +72,6 @@ class ThresholdPipeline(Pipeline):
 def build_pipeline(preprocessing_config: dict, model_config: dict, selection_config: dict = None,
                    memory=None, anomaly_config: dict = None,
                    prediction_horizon_days=90, date_column="purchase_date") -> Pipeline:
-                   memory=None, anomaly_config: dict = None,
-                   prediction_horizon_days=90, date_column="purchase_date") -> Pipeline:
 
     """Construct an unfitted classification pipeline with optional historical features,
     anomaly scoring, feature selection and a configurable decision threshold.
@@ -86,9 +84,6 @@ def build_pipeline(preprocessing_config: dict, model_config: dict, selection_con
         steps.append(("historical_repeat", HistoricalRepeatFeatures(
             alpha=historical_config.get("alpha", 2),
             horizon_days=historical_config.get("horizon_days", 90))))
-    steps.append(("prep", build_preprocessor(
-        preprocessing_config, prediction_horizon_days=prediction_horizon_days,
-        date_column=date_column)))
     steps.append(("prep", build_preprocessor(
         preprocessing_config, prediction_horizon_days=prediction_horizon_days,
         date_column=date_column)))
