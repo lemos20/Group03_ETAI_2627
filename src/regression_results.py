@@ -27,12 +27,11 @@ def save_regression_table(path, table, *, index=False):
     table.to_csv(_regression_output_path(path), index=index)
 
 
-def save_regression_pipeline(path, pipeline, *, config, history, run):
+def save_regression_pipeline(path, pipeline, *, config, run):
     """Save the fitted regressor together with its prediction settings."""
     artifact = {
         "pipeline": pipeline,
         "config": config,
-        "history": history,
         "run": run,
         "model_type": config["regression"]["model"]["type"],
     }

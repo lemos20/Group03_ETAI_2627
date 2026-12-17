@@ -14,7 +14,7 @@ import pandas as pd
 import yaml
 from sklearn.base import clone
 
-from src.data import load_data, build_history, clean_data, drop_empty_rows, prepare_transaction_features, history_before_cutoff
+from src.data import load_data, build_history, clean_data, drop_empty_rows, prepare_transaction_features
 from src.customer_enrichment import enrich_with_customers
 from src.preprocessing import build_cv, clean_dataset, drop_duplicate_rows, split_dev_test, split_features_target, add_engineered_features
 from src.regression_model import build_regression_pipeline
@@ -68,7 +68,6 @@ def run_regression(config_path="config.yaml", *, model=None):
     frame = load_data(config["data"]["path"])
     frame, _ = drop_empty_rows(frame)
     frame = frame.reset_index(drop=True)
-    history = None
     if config.get("cleaning", {}).get("enabled", True):
         history = build_history(frame)
         frame = clean_data(frame, history)
@@ -137,7 +136,6 @@ def run_regression(config_path="config.yaml", *, model=None):
         if holdout_enabled
         else config["data"]["final_training_cutoff"]
     )
-    prediction_history = history_before_cutoff(history, cutoff)
 
     # Build temporal windows before filtering observed returner targets.
     outer_full = build_cv(
@@ -302,7 +300,7 @@ def run_regression(config_path="config.yaml", *, model=None):
         model_path = Path(output["model_path"])
 
         save_regression_pipeline(
-            model_path, final_pipeline, config=config, history=prediction_history, run=run
+            model_path, final_pipeline, config=config, run=run
         )
 
         feature_table = regression_feature_table(target_estimator)

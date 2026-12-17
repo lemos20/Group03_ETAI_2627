@@ -25,20 +25,19 @@ def prediction_config(artifact, fallback_config, task):
     if saved_config is None:
         warnings.warn(
             f"{task}: legacy artifact without training configuration; "
-            "using the supplied YAML. Retrain to save configuration and history.",
+            "using the supplied YAML. Retrain to save configuration.",
             UserWarning,
         )
         return fallback_config
     return saved_config
 
 
-def predict(df: pd.DataFrame, pipeline, config: dict, threshold: float | None = None,
-            *, history=None) -> pd.DataFrame:
+def predict(df: pd.DataFrame, pipeline, config: dict, threshold: float | None = None) -> pd.DataFrame:
     """Returns the ID, the probability of a repeat purchase and the decision for every row of `df`.
 
-    Raw purchases use the training preparation and available history; no row is dropped.
+    Raw purchases are prepared without historical reconstruction; no row is dropped.
     """
-    X, _, _ = prepare_external_data(df, config, history=history)
+    X, _, _ = prepare_external_data(df, config)
     probability = pipeline.predict_proba(X)[:, 1]
     if threshold is None:
         prediction = pipeline.predict(X)
@@ -51,8 +50,7 @@ def predict(df: pd.DataFrame, pipeline, config: dict, threshold: float | None = 
     return output
 
 def predict_combined(df, classifier, regressor, config, threshold=None,
-                     regression_config=None, *, classification_history=None,
-                     regression_history=None):
+                     regression_config=None):
     """Predict repeat purchases and conditional spend without refitting either model."""
     reg_config = deepcopy(regression_config if regression_config is not None else config)
     for key in ("target", "date_column", "prediction_horizon_days"):
@@ -61,14 +59,13 @@ def predict_combined(df, classifier, regressor, config, threshold=None,
     if config["diagnostics"]["id_column"] != reg_config["diagnostics"]["id_column"]:
         raise ValueError("Classification and regression must use the same ID column.")
 
-    output = predict(df, classifier, config, threshold, history=classification_history)
+    output = predict(df, classifier, config, threshold)
     reg_config["preprocessing"] = merge_regression_preprocessing(reg_config)
     positive = output[config["data"]["target"]].to_numpy() == 1
     spend = np.zeros(len(df), dtype=float)
     if positive.any():
         X_reg, _, _ = prepare_external_data(
-            df, reg_config, history=regression_history,
-            feature_builder=add_regression_spend_features,
+            df, reg_config, feature_builder=add_regression_spend_features,
         )
         X_reg = X_reg.drop(columns=["repeat_purchase_90d", "spend_next_90d"], errors="ignore")
         values = np.asarray(regressor.predict(X_reg.iloc[positive]), dtype=float)
@@ -109,7 +106,7 @@ if __name__ == "__main__":
 
     df = load_data(args.input)
     if args.classification_only:
-        predictions = predict(df, pipeline, config, args.threshold, history=meta.get("history"))
+        predictions = predict(df, pipeline, config, args.threshold)
     else:
         requested_reg_config = requested_config
         if args.regression_config:
@@ -120,8 +117,7 @@ if __name__ == "__main__":
         )
         reg_config = prediction_config(reg_meta, requested_reg_config, "Regression")
         predictions = predict_combined(
-            df, pipeline, regressor, config, args.threshold, reg_config,
-            classification_history=meta.get("history"), regression_history=reg_meta.get("history"),
+            df, pipeline, regressor, config, args.threshold, reg_config
         )
     Path(args.output).parent.mkdir(parents=True, exist_ok=True)
     predictions.to_csv(args.output, index=False)
