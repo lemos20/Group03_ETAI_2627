@@ -1,5 +1,4 @@
-# Baseline pipeline configuration.
-# Nothing here is hardcoded in the source files below -- everything tunable lives in this one place.
+# Classification configuration — Xgboost (best model)
 
 data:
   path: "data/raw/train.csv"
@@ -31,7 +30,7 @@ diagnostics:
   numeric_text_columns: []
   placeholder_tokens: ["-", "?", "n/a", "N/A", "na", "NA", ""]
   validity_rules: {}
-  canonical_categories: {} 
+  canonical_categories: {}
   redundant_columns: []
 
 cleaning:
@@ -44,41 +43,39 @@ customer_join:
   columns:
     - "commercial_region"
     - "customer_since_year"
+    - "company_name"
 
 preprocessing:
   random_state: 42  # Seed for stochastic encoders and imputers.
   encoder: "onehot"  # Default for categorical features without an override.
   encoder_overrides:
-      onehot: []
-      ordinal: []
-      count: []
-      target:
-        - "salesperson"
-        - "commercial_region"
-      binary:
-        - "warehouse"
-      cyclical:
-        - "purchase_month"
-        - "purchase_weekday"
-
+    onehot: []
+    ordinal: []
+    count: []
+    target:  # Temporal target encoding; only labels mature before the purchase date.
+      - "company_name"
+      - "commercial_region"
+    cyclical:
+      - "purchase_month"
+      - "purchase_weekday"
   cyclical_periods:
     purchase_month: 12
     purchase_weekday: 7
-
-  scaler: "standard"     # scored on accuracy across 15 repeated splits -- see 02_preprocessing.ipynb's grid + paired check
+  target_encoding:
+    alpha: 3  # Smoothing strength towards the date-specific global repeat rate.
+  scaler: "robust"     # scored on accuracy across 15 repeated splits -- see 02_preprocessing.ipynb's grid + paired check
   imputation:
     numeric_strategy: "knn"
     categorical_strategy: "most_frequent"
   mnar_indicator_sources: []  # Columns for binary missingness flags before imputation.
-  
   historical_repeat:
     enabled: true
-    alpha: 2
-    horizon_days: 90  
-  
+    alpha: 1
+    horizon_days: 90
+
   numeric_features:
     - "Total a Pagar"
- #   - "Total Bruto"
+#   - "Total Bruto"
     - "Total Liquido"
     - "Total Imp_"
     - "Total Portes"
@@ -105,7 +102,7 @@ preprocessing:
     - "spend_180d"
     - "purchase_count_365d"
     - "spend_365d"
-    - "years_since_customer_start"
+#    - "years_since_customer_start"
     - "custo_zero"
     - "custo_superior_liquido"
     - "recency_ratio"
@@ -130,96 +127,20 @@ preprocessing:
   categorical_features:
     - "payment_type"
     - "salesperson"
-    - "warehouse"            
-    - "document_series"      
-    - "invoice_grupo"        
+    - "warehouse"
+   # - "document_series"      
+    - "invoice_grupo"
     - "commercial_region"
+    - "company_name"
     - "purchase_month"
     - "purchase_weekday"
 
 # Select the model here. Edit only its own params in models below.
+
 model:
-  type: "xgboost"  # dummy | logistic_regression | decision_tree | random_forest | oblique_random_forest | adaboost | gradient_boosting | hist_gradient_boosting | naive_bayes | xgboost
+  type: "xgboost"
 
-# Fixed starting parameters (not tuned results). Shared preprocessing and
-# temporal folds are unchanged. Optuna overrides sampled params when enabled.
 models:
-  dummy:
-    params:
-      strategy: prior
-      random_state: 42
-
-  logistic_regression:
-    params:
-      C: 1.0
-      solver: lbfgs
-      max_iter: 3000
-      random_state: 42
-
-  decision_tree:
-    params:
-      criterion: gini
-      max_depth: 6
-      min_samples_split: 2
-      min_samples_leaf: 20
-      random_state: 42
-
-  random_forest:
-    params:
-      n_estimators: 200
-      max_depth: null
-      max_features: sqrt
-      min_samples_split: 2
-      min_samples_leaf: 5
-      random_state: 42
-      n_jobs: -1
-
-  oblique_random_forest:
-    # Group-specific model, not present in the reference pipeline.
-    params:
-      n_estimators: 100
-      n_components: 10
-      density: auto
-      max_depth: null
-      max_features: sqrt
-      min_samples_leaf: 1
-      random_state: 42
-      n_jobs: -1
-
-  adaboost:
-    params:
-      max_depth: 1
-      n_estimators: 100
-      learning_rate: 0.5
-      random_state: 42
-
-  gradient_boosting:
-    params:
-      n_estimators: 100
-      learning_rate: 0.1
-      max_depth: 3
-      min_samples_leaf: 1
-      subsample: 1.0
-      random_state: 42
-
-  hist_gradient_boosting:
-    decision_threshold: 0.4
-    params:
-      max_iter: 150
-      learning_rate: 0.04
-      max_depth: 2
-      max_leaf_nodes: 31
-      min_samples_leaf: 50
-      l2_regularization: 0.01
-      max_features: 0.9
-      early_stopping: false
-      random_state: 42
-
-  naive_bayes:
-    # GaussianNB does not accept random_state.
-    params:
-      var_smoothing: 1.0e-9
-
   xgboost:
     decision_threshold: 0.40
     params:
@@ -238,6 +159,41 @@ models:
       random_state: 42
       n_jobs: 1
 
+  hist_gradient_boosting:
+    decision_threshold: 0.4
+    params:
+      max_iter: 150
+      learning_rate: 0.04
+      max_depth: 2
+      max_leaf_nodes: 31
+      min_samples_leaf: 50
+      l2_regularization: 0.01
+      max_features: 0.9
+      early_stopping: false
+      random_state: 42
+
+  gradient_boosting:
+    decision_threshold: 0.4
+    params:
+      n_estimators: 180
+      learning_rate: 0.045
+      max_depth: 2
+      min_samples_leaf: 36
+      subsample: 0.75
+      random_state: 42
+      max_features: 0.55
+
+  random_forest:
+    decision_threshold: 0.4
+    params:
+      n_estimators: 600
+      max_depth: 6
+      max_features: sqrt
+      min_samples_split: 2
+      min_samples_leaf: 24
+      random_state: 42
+      n_jobs: 1
+
 tuning:
   enabled: false
   n_trials: 200
@@ -247,38 +203,6 @@ tuning:
   validation_days: 90
   random_state: 42
   search_spaces:
-    decision_tree:
-      model__max_depth: {type: int, low: 1, high: 20}
-      model__min_samples_leaf: {type: int, low: 1, high: 200, log: true}
-      model__criterion: {type: categorical, choices: ["gini", "entropy"]}
-    logistic_regression:
-      model__C: {type: float, low: 0.0001, high: 100, log: true}
-    random_forest:
-      model__max_depth: {type: int, low: 2, high: 30}
-      model__min_samples_leaf: {type: int, low: 1, high: 200, log: true}
-      model__max_features: {type: categorical, choices: ["sqrt", 0.5, 1.0]}
-    oblique_random_forest:
-      model__estimator__tree__max_depth: {type: int, low: 2, high: 30}
-      model__estimator__tree__min_samples_leaf: {type: int, low: 1, high: 200, log: true}
-      model__estimator__project__n_components: {type: int, low: 3, high: 10}   # <= number of features
-    adaboost:
-      model__estimator__max_depth: {type: int, low: 1, high: 8}
-      model__n_estimators: {type: int, low: 25, high: 400, log: true}
-      model__learning_rate: {type: float, low: 0.01, high: 1.0, log: true}
-    gradient_boosting:
-      model__max_depth: {type: int, low: 1, high: 8}
-      model__n_estimators: {type: int, low: 25, high: 400, log: true}
-      model__learning_rate: {type: float, low: 0.01, high: 1.0, log: true}
-    hist_gradient_boosting:
-      model__max_iter: {type: int, low: 120, high: 300}
-      model__learning_rate: {type: float, low: 0.035, high: 0.09, log: true}
-      model__max_depth: {type: int, low: 1, high: 2}
-      model__min_samples_leaf: {type: int, low: 50, high: 150}
-      model__l2_regularization: {type: float, low: 0.01, high: 2.0, log: true}
-      model__max_features: {type: float, low: 0.55, high: 0.9}
-      decision_threshold: {type: float, low: 0.35, high: 0.48}
-    naive_bayes:
-      model__var_smoothing: {type: float, low: 1e-12, high: 1e-6, log: true}
     xgboost:
       model__n_estimators: {type: int, low: 150, high: 450}
       model__learning_rate: {type: float, low: 0.02, high: 0.08, log: true}
@@ -291,6 +215,25 @@ tuning:
       model__gamma: {type: float, low: 0.0, high: 0.5}
       decision_threshold: {type: float, low: 0.30, high: 0.48}
 
+    hist_gradient_boosting:
+      model__max_iter: {type: int, low: 120, high: 300}
+      model__learning_rate: {type: float, low: 0.035, high: 0.09, log: true}
+      model__max_depth: {type: int, low: 1, high: 2}
+      model__min_samples_leaf: {type: int, low: 60, high: 150}
+      model__l2_regularization: {type: float, low: 0.05, high: 2.0, log: true}
+      model__max_features: {type: float, low: 0.55, high: 0.85}
+      decision_threshold: {type: float, low: 0.35, high: 0.48}
+
+    gradient_boosting:
+      model__max_depth: {type: int, low: 1, high: 8}
+      model__n_estimators: {type: int, low: 25, high: 400, log: true}
+      model__learning_rate: {type: float, low: 0.01, high: 1.0, log: true}
+
+    random_forest:
+      model__max_depth: {type: int, low: 2, high: 30}
+      model__min_samples_leaf: {type: int, low: 1, high: 200, log: true}
+      model__max_features: {type: categorical, choices: [sqrt, 0.5, 1.0]}
+
 feature_selection:
   enabled: true
   min_votes: 2
@@ -299,9 +242,9 @@ feature_selection:
     select__min_votes: {type: int, low: 1, high: 3}
 
 anomaly_config:
-    "method": "isolation_forest"    # none | isolation_forest | lof
-    "n_neighbors": 20             # lof: larger than the largest group of identical rows
-    "random_state": 42            # isolation_forest
+  "method": "isolation_forest"      # none | isolation_forest | lof
+  "n_neighbors": 20               # lof: larger than the largest group of identical rows
+  "random_state": 42              # isolation_forest
 
 testing:
   enabled: true
@@ -392,6 +335,7 @@ regression:
       target:
         - "salesperson"
         - "commercial_region"
+        #- "company_name"
       binary:
         - "warehouse"
       cyclical:
@@ -472,6 +416,7 @@ regression:
     - "commercial_region"
     - "purchase_month"
     - "purchase_weekday"
+    #- "company_name"
     
   feature_selection:
     enabled: true
