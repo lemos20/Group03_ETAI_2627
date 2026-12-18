@@ -256,6 +256,7 @@ output:
   scoreboard: "results/runs.csv"
   model_path: "models/model.joblib"
 
+
 explain:
   enabled: true
   n_rows: 100
@@ -303,11 +304,14 @@ regression:
         random_state: 42
     hist_gradient_boosting:
       params:
-        max_iter: 100
-        learning_rate: 0.1
-        max_leaf_nodes: 31
-        min_samples_leaf: 20
-        l2_regularization: 0.0
+        loss: squared_error
+        max_iter: 200
+        learning_rate: 0.04
+        max_depth: 2
+        max_leaf_nodes: 4
+        min_samples_leaf: 60
+        l2_regularization: 15.0
+        max_features: 0.8
         early_stopping: false
         random_state: 42
     xgboost:
@@ -315,15 +319,16 @@ regression:
         objective: reg:squarederror
         eval_metric: rmse
         tree_method: hist
-        n_estimators: 250
-        learning_rate: 0.05
-        max_depth: 3
-        min_child_weight: 5
+        n_estimators: 200
+        learning_rate: 0.04
+        max_depth: 2
+        min_child_weight: 30
         subsample: 0.8
         colsample_bytree: 0.8
-        reg_lambda: 5.0
+        reg_lambda: 15.0
+        reg_alpha: 1.0
         random_state: 42
-        n_jobs: 1  
+        n_jobs: 1    
 
   preprocessing:
     random_state: 42
@@ -336,8 +341,7 @@ regression:
         - "salesperson"
         - "commercial_region"
         #- "company_name"
-      binary:
-        - "warehouse"
+      binary: []
       cyclical:
         - "purchase_month"
         - "purchase_weekday"
@@ -444,9 +448,9 @@ regression:
     search_spaces:
 
       oblique_random_forest:
-        model__estimator__tree__max_depth: {type: categorical, choices: [null, 5, 10, 20]}
-        model__estimator__tree__min_samples_leaf: {type: int, low: 2, high: 40}
-        model__estimator__project__n_components: {type: int, low: 3, high: 10}
+        model_estimatortree_max_depth: {type: categorical, choices: [3, 5, 8]}
+        model_estimatortree_min_samples_leaf: {type: int, low: 35, high: 120}
+        model_estimatorproject_n_components: {type: int, low: 2, high: 6}  
 
       gradient_boosting:
         model__n_estimators: {type: int, low: 80, high: 300}
@@ -456,27 +460,22 @@ regression:
         model__subsample: {type: float, low: 0.6, high: 1.0}
 
       hist_gradient_boosting:
-        model__max_iter: {type: int, low: 50, high: 400}
-        model__learning_rate: {type: float, low: 0.02, high: 0.1, log: true}
-        model__max_depth: {type: int, low: 2, high: 4}
-        model__min_samples_leaf: {type: int, low: 30, high: 120}
-        model__l2_regularization: {type: categorical, choices: [0.0, 0.1, 1.0, 5.0, 10.0, 20.0]}  
-
-      #hist_gradient_boosting:
-      #  model__max_iter: {type: int, low: 50, high: 300}
-      #  model__learning_rate: {type: float, low: 0.02, high: 0.2, log: true}
-      #  model__max_depth: {type: int, low: 2, high: 6}
-      #  model__min_samples_leaf: {type: int, low: 10, high: 100}
-      #  model__l2_regularization: {type: categorical, choices: [0.0, 0.1, 1.0, 5.0, 10.0]}
+        model__max_iter: {type: int, low: 100, high: 300}
+        model__learning_rate: {type: float, low: 0.02, high: 0.06, log: true}
+        model__max_depth: {type: int, low: 1, high: 2}
+        model__min_samples_leaf: {type: int, low: 50, high: 100}
+        model__l2_regularization: {type: float, low: 5.0, high: 30.0, log: true}
+        model__max_features: {type: float, low: 0.7, high: 0.9}
 
       xgboost:
-        model__n_estimators: {type: int, low: 150, high: 500}
-        model__learning_rate: {type: float, low: 0.025, high: 0.15, log: true}
-        model__max_depth: {type: int, low: 2, high: 5}
-        model__min_child_weight: {type: int, low: 3, high: 18}
-        model__subsample: {type: float, low: 0.75, high: 1.0}
-        model__colsample_bytree: {type: float, low: 0.75, high: 1.0}
-        model__reg_lambda: {type: float, low: 0.5, high: 20.0, log: true}
+        model__n_estimators: {type: int, low: 100, high: 350}
+        model__learning_rate: {type: float, low: 0.02, high: 0.08, log: true}
+        model__max_depth: {type: int, low: 1, high: 3}
+        model__min_child_weight: {type: int, low: 10, high: 60}
+        model__subsample: {type: float, low: 0.7, high: 0.9}
+        model__colsample_bytree: {type: float, low: 0.7, high: 0.9}
+        model__reg_lambda: {type: float, low: 5.0, high: 50.0, log: true}
+        model__reg_alpha: {type: float, low: 0.0, high: 10.0}
 
   explain:
     enabled: true
