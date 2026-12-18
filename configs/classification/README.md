@@ -13,7 +13,7 @@ All five use the same target (repeat_purchase_90d), six expanding-window folds, 
 | Scaler | Robust | Standard | None | None | Robust |
 | Numeric imputation | KNN | KNN | Median | Median | KNN |
 | KNN neighbors (explicit) | Default | Default | — | — | 2 |
-| Target encoding alpha | 3 | 10 | `1o` (string) | 1 | 5 |
+| Target encoding alpha | 3 | 10 | 10 | 1 | 5 |
 | Historical repeat alpha | 1 | 2 | 2 | 2 | 0.3 |
 | Anomaly detection | Isolation Forest | LOF | Isolation Forest | Isolation Forest | LOF |
 | LOF neighbors | — | 20 | — | — | 7 |
