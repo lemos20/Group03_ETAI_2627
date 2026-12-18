@@ -87,9 +87,18 @@ if __name__ == "__main__":
     parser.add_argument("--config", default="config.yaml", help="model paths and fallback config for legacy artifacts")
     parser.add_argument("--threshold", type=float, default=None, help="probability above which a repeat purchase is predicted")
     parser.add_argument("--submission", help="optional: also write the two-column Kaggle file (ID, repeat_purchase_90d)")
+    parser.add_argument("--regression-output", type=Path,
+                        help="also write ID, repeat decision and spend for predicted returners only")
     parser.add_argument("--classification-only", action="store_true", help="skip regression (legacy classification output)")
     parser.add_argument("--regression-config", help="optional regression model path and legacy fallback config")
     args = parser.parse_args()
+    if args.regression_output:
+        if args.classification_only:
+            parser.error("--regression-output requires regression predictions")
+        if args.regression_output.resolve() in {
+            Path(p).resolve() for p in (args.input, args.output, args.submission) if p
+        }:
+            parser.error("--regression-output must use a separate CSV path")
 
     with open(args.config, encoding="utf-8") as f:
         requested_config = yaml.safe_load(f)
@@ -124,4 +133,11 @@ if __name__ == "__main__":
     if args.submission:
         Path(args.submission).parent.mkdir(parents=True, exist_ok=True)
         predictions[[config["diagnostics"]["id_column"], config["data"]["target"]]].to_csv(args.submission, index=False)
+    if args.regression_output:
+        target = config["data"]["target"]
+        columns = [config["diagnostics"]["id_column"], target, reg_config["regression"]["target"]]
+        returners = predictions.loc[predictions[target].eq(1), columns]
+        args.regression_output.parent.mkdir(parents=True, exist_ok=True)
+        returners.to_csv(args.regression_output, index=False)
+        print(f"{len(returners)} predicted returners -> {args.regression_output}")
     print(f"{len(predictions)} rows predicted using {decision} -> {args.output}")
