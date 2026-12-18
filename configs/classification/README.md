@@ -43,30 +43,8 @@ All five use the same target (repeat_purchase_90d), six expanding-window folds, 
 | years_since_customer_start | Excluded | Included | Excluded | Excluded | Included |
 | Other 39 numeric features | Included | Included | Included | Included | Included |
 
-## Model hyperparameters
 
-| Parameter | XGB | HGB | GB | RF | LR |
-|---|---|---|---|---|---|
-| n_estimators | 303 | — | 180 | 600 | — |
-| max_iter | — | 150 | — | — | 2000 |
-| learning_rate | 0.0331132 | 0.04 | 0.045 | — | — |
-| max_depth | 3 | 2 | 2 | 6 | — |
-| min_samples_leaf | — | 50 | 36 | 24 | — |
-| min_samples_split | — | — | — | 2 | — |
-| max_leaf_nodes | — | 31 | — | — | — |
-| max_features | — | 0.9 | 0.55 | sqrt | — |
-| subsample | 0.85 | — | 0.75 | — | — |
-| colsample_bytree | 0.85 | — | — | — | — |
-| min_child_weight | 3 | — | — | — | — |
-| reg_lambda | 1.59693 | — | — | — | — |
-| reg_alpha | 2.94334 | — | — | — | — |
-| gamma | 0.1 | — | — | — | — |
-| l2_regularization | — | 0.01 | — | — | — |
-| early_stopping | — | false | — | — | — |
-| C | — | — | — | — | 0.15 |
-| solver | — | — | — | — | newton-cholesky |
-| tol | — | — | — | — | 0.0002 |
 
-All model seeds are 42. XGB additionally specifies binary:logistic, logloss and hist.
+
 
 
