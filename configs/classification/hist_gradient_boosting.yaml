@@ -1,0 +1,186 @@
+# Classification configuration — Hist Gradient Boosting
+
+data:
+  path: "data/raw/train.csv"
+  target: "repeat_purchase_90d"
+  sensitive_attr: []          # excluded from model features, used only to audit fairness
+  drop_columns: ["ID", "customer_id", "purchase_date", "spend_next_90d"]
+  date_column: "purchase_date"
+  prediction_horizon_days: 90
+  final_training_cutoff: "2025-05-24"  # Earliest purchase date in external test.csv
+
+test_set:
+  enabled: false  # Reserve an internal holdout only when true
+  method: "temporal"
+  validation_start: "2024-10-01"  # Inclusive purchase date
+  validation_end: "2025-01-01"    # Exclusive purchase date
+
+cv:
+  method: "expanding_window"  # sliding_window | expanding_window
+  n_splits: 6
+  train_size: 2500  # Purchase rows per outer fold (sliding_window only)
+  gap_days: 90
+  validation_days: 90
+  n_jobs: -1
+  metrics: ["roc_auc", "f1", "precision", "recall", "accuracy"] # Metrics calculated
+  selection_metric: "f1"
+
+diagnostics:
+  id_column: "ID"
+  numeric_text_columns: []
+  placeholder_tokens: ["-", "?", "n/a", "N/A", "na", "NA", ""]
+  validity_rules: {}
+  canonical_categories: {}
+  redundant_columns: []
+
+cleaning:
+  enabled: true
+
+customer_join:
+  enabled: true
+  path: "data/raw/clientes.csv"
+  key: "customer_id"
+  columns:
+    - "commercial_region"
+    - "customer_since_year"
+
+preprocessing:
+  random_state: 42
+  encoder: "onehot"
+  encoder_overrides:
+    target:
+      - "purchase_month"
+    cyclical:
+      - "purchase_weekday"
+  cyclical_periods:
+    purchase_weekday: 7
+  target_encoding:
+    alpha: 10
+  scaler: "standard"     # scored on accuracy across 15 repeated splits -- see 02_preprocessing.ipynb's grid + paired check
+  imputation:
+    numeric_strategy: "knn"
+    categorical_strategy: "most_frequent"
+  historical_repeat:
+    enabled: true
+    alpha: 2
+    horizon_days: 90
+
+  numeric_features:
+    - "Total a Pagar"
+ #   - "Total Bruto"
+    - "Total Liquido"
+  #  - "Total Imp_"
+    - "Total Portes"
+    - "Total Desc_ Global"
+    - "Total Desc_ Linha"
+    - "Custo"
+    - "N_ Detalhes"
+  #  - "invoice_count_current_purchase"
+    - "days_since_previous_purchase"
+    - "customer_tenure_days"
+    - "prior_purchase_count"
+    - "prior_total_spend"
+    - "prior_mean_purchase_value"
+    - "prior_std_purchase_value"
+    - "prior_min_purchase_value"
+    - "prior_max_purchase_value"
+    - "prior_mean_gap_days"
+    - "prior_std_gap_days"
+    - "purchase_count_30d"
+    - "spend_30d"
+    - "purchase_count_90d"
+    - "spend_90d"
+    - "purchase_count_180d"
+    - "spend_180d"
+    - "purchase_count_365d"
+    - "spend_365d"
+    - "years_since_customer_start"
+    - "custo_zero"
+    - "custo_superior_liquido"
+    - "recency_ratio"
+    - "spend_trend"
+    - "frequency_trend"
+
+        # Relative behavioural features
+    - "gap_cv"
+    - "purchase_value_cv"
+    - "frequency_per_30d"
+
+    # Financial ratios
+    - "discount_rate"
+    - "margin_rate"
+
+    - "recent_frequency_share"
+    - "recent_spend_share"
+
+    - "historical_repeat_count"
+    - "historical_repeat_rate_smoothed"
+
+  categorical_features:
+   # - "payment_type"
+    - "salesperson"
+    - "warehouse"
+   # - "document_series"      
+    - "invoice_grupo"
+   # - "commercial_region"
+    - "purchase_month"
+    - "purchase_weekday"
+
+# Select the model here. Edit only its own params in models below.
+
+model:
+  type: "hist_gradient_boosting"
+
+models:
+  hist_gradient_boosting:
+    decision_threshold: 0.4
+    params:
+      max_iter: 150
+      learning_rate: 0.04
+      max_depth: 2
+      max_leaf_nodes: 31
+      min_samples_leaf: 50
+      l2_regularization: 0.01
+      max_features: 0.9
+      early_stopping: false
+      random_state: 42
+
+tuning:
+  enabled: false
+  n_trials: 200
+  n_splits: 3
+  n_jobs: 1
+  train_size: 700  # Purchase rows per inner fold (sliding_window only)
+  validation_days: 90
+  random_state: 42
+  search_spaces:
+    hist_gradient_boosting:
+      model__max_iter: {type: int, low: 120, high: 300}
+      model__learning_rate: {type: float, low: 0.035, high: 0.09, log: true}
+      model__max_depth: {type: int, low: 1, high: 2}
+      model__min_samples_leaf: {type: int, low: 60, high: 150}
+      model__l2_regularization: {type: float, low: 0.05, high: 2.0, log: true}
+      model__max_features: {type: float, low: 0.55, high: 0.85}
+      decision_threshold: {type: float, low: 0.35, high: 0.48}
+
+feature_selection:
+  enabled: true
+  min_votes: 2
+  random_state: 42
+  search_space:
+    select__min_votes: {type: int, low: 1, high: 3}
+
+anomaly_config:
+  "method": "lof"      # none | isolation_forest | lof
+  "n_neighbors": 20               # lof: larger than the largest group of identical rows
+  "random_state": 42              # isolation_forest
+
+testing:
+  enabled: true
+  path: "data/raw/test.csv"
+  predictions_output: "results/hgb_cyclical_080668/submission.csv"
+
+output:
+  results_dir: "results/hgb_cyclical_080668"   # each run's full report is saved here as a timestamped .txt file
+  scoreboard: "results/hgb_cyclical_080668/runs.csv"
+  model_path: "results/hgb_cyclical_080668/model.joblib"
