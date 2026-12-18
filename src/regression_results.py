@@ -179,11 +179,37 @@ def build_regression_report(
         else f"Gap is val_{metric} - train_{metric}; positive values mean higher error on validation than training."
     )
 
+    train_validation_lines = []
+    # This column stores the configured selection metric, so it is R2 only
+    # when selection_metric is r2. Pair training and validation from each fold.
+    if metric == "r2" and "train_selection_metric" in scores.columns:
+        paired_scores = scores.dropna(subset=["train_selection_metric", "r2"])
+        if not paired_scores.empty:
+            train_validation = paired_scores.groupby(
+                ["model", "phase"], sort=False
+            ).agg(
+                train_r2_mean=("train_selection_metric", "mean"),
+                validation_r2_mean=("r2", "mean"),
+            )
+            train_validation["gap_mean"] = (
+                train_validation["train_r2_mean"]
+                - train_validation["validation_r2_mean"]
+            )
+            train_validation_lines = [
+                "",
+                "Training and validation R2 (outer-fold means):",
+                train_validation.to_string(float_format=lambda value: f"{value:.4f}"),
+                "gap_mean = train_r2_mean - validation_r2_mean.",
+                "Training values describe the models fitted in the outer folds; "
+                "they are not the training R2 of the final model.",
+            ]
+
     report_lines.extend(
         [
             "",
             "Mean and sample standard deviation:",
             summary.to_string(float_format=lambda value: f"{value:.4f}"),
+            *train_validation_lines,
             "",
             "Per-fold metrics:",
             scores.to_string(index=False),

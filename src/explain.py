@@ -1,6 +1,5 @@
 """SHAP explanations of final classification and regression pipelines."""
 
-import json
 from pathlib import Path
 import re
 
@@ -48,31 +47,23 @@ def model_input(pipeline, X):
 
 
 def _feature_sources(pipeline):
-    """Map encoded and selected features to their original input columns."""
+    """Map encoded and selected features back to their original input columns."""
     inner = _inner(pipeline)
     prep = inner.named_steps["prep"]
     sources = []
-
     for _, transformer, columns in prep.transformers_:
         if isinstance(transformer, str) and transformer == "drop":
             continue
-
         columns = list(columns)
-
         if isinstance(transformer, str):
             sources.extend(columns)
             continue
-
         encoder = getattr(transformer, "named_steps", {}).get("encode")
-
         if isinstance(encoder, OneHotEncoder):
+            # Imputation can remove columns that were entirely missing at fit.
             encoded_columns = transformer[:-1].get_feature_names_out(columns)
-
-            for column, count in zip(
-                encoded_columns, encoder._n_features_outs
-            ):
+            for column, count in zip(encoded_columns, encoder._n_features_outs):
                 sources.extend([column] * int(count))
-
         elif isinstance(encoder, BinaryEncoder):
             source_by_bit = {
                 encoded_name: mapping["col"]
@@ -80,39 +71,23 @@ def _feature_sources(pipeline):
                 for encoded_name in mapping["mapping"].columns
             }
             sources.extend(
-                source_by_bit[name]
-                for name in encoder.get_feature_names_out()
+                source_by_bit[name] for name in encoder.get_feature_names_out()
             )
-
         elif isinstance(encoder, CyclicalEncoder):
             sources.extend(
                 column
                 for column in encoder.feature_names_in_
                 for _ in range(2)
             )
-
         else:
-            sources.extend(
-                transformer.get_feature_names_out(columns)
-            )
-
+            sources.extend(transformer.get_feature_names_out(columns))
     if "anomaly" in inner.named_steps:
         sources.append("anomaly_score")
-
     if "select" in inner.named_steps:
-        sources = list(
-            np.asarray(sources)[
-                inner.named_steps["select"].get_support()
-            ]
-        )
-
+        sources = list(np.asarray(sources)[inner.named_steps["select"].get_support()])
     names = inner[:-1].get_feature_names_out()
-
     if len(sources) != len(names):
-        raise ValueError(
-            "Explanation feature names do not match model inputs."
-        )
-
+        raise ValueError("Explanation feature names do not match model inputs.")
     return list(sources)
 
 
@@ -169,23 +144,17 @@ def shap_explanation(pipeline, X, X_background, options, task="classification"):
         method = "Permutation SHAP (model-agnostic approximation)"
         if fallback is None:
             fallback = "Explain the regression clipping/inverse transform in original spending units."
-        
         class ExactIndependent(shap.maskers.Independent):
             """Keep small input differences that can cross a tree split."""
 
             def invariants(self, x):
                 return np.isclose(
-                    x, self.data,
-                    rtol=0.0,
-                    atol=0.0,
-                    equal_nan=True,
+                    x, self.data, rtol=0.0, atol=0.0, equal_nan=True,
                 )
 
         masker = ExactIndependent(
-            background.to_numpy(),
-            max_samples=len(background),
+            background.to_numpy(), max_samples=len(background),
         )
-        
         explainer = shap.Explainer(
             predict, masker, algorithm="permutation", feature_names=list(Z.columns),
             seed=options["random_state"],
@@ -199,8 +168,13 @@ def shap_explanation(pipeline, X, X_background, options, task="classification"):
     if not np.allclose(expected, actual, rtol=1e-6, atol=1e-6):
         raise ValueError("The SHAP prediction function differs from the fitted pipeline.")
     error = np.abs(explanation.base_values + explanation.values.sum(axis=1) - expected)
-    if not np.isfinite(error).all() or error.max(initial=0) > 1e-4 * max(1, np.abs(expected).max(initial=0)):
-        raise ValueError("SHAP additivity check failed; explanations were not accepted.")
+    tolerance = 1e-4 * max(1, np.abs(expected).max(initial=0))
+    if not np.isfinite(error).all() or error.max(initial=0) > tolerance:
+        raise ValueError(
+            "SHAP additivity check failed; explanations were not accepted. "
+            f"Method={method}; max_abs_error={error.max(initial=0):.8g}; "
+            f"tolerance={tolerance:.8g}; nonfinite_errors={int((~np.isfinite(error)).sum())}."
+        )
     return explanation, Z, {"method": method, "fallback_reason": fallback, "max_additivity_error": float(error.max(initial=0))}
 
 
@@ -266,17 +240,7 @@ def explain_run(pipeline, X, config, run, row_ids, task="classification"):
     explanation, Z, details = shap_explanation(pipeline, sample, background, options, task)
     sources = _feature_sources(pipeline)
     grouped = _group_shap(explanation, sources)
-    encoded_importance = pd.Series(np.abs(explanation.values).mean(axis=0), index=Z.columns).sort_values(ascending=False)
     importance = grouped.abs().mean().sort_values(ascending=False)
-    encoded_importance.to_csv(out_dir / "shap_importance_encoded.csv", header=["mean_abs_shap"], index_label="feature")
-    importance.to_csv(out_dir / "shap_importance_grouped.csv", header=["mean_abs_shap"], index_label="feature")
-    pd.DataFrame(explanation.values, columns=Z.columns, index=sample.index).to_csv(out_dir / "shap_values.csv", index_label="development_index")
-    pd.DataFrame({
-        "development_index": sample.index, "id": row_ids.loc[sample.index].to_numpy(),
-        "base_value": explanation.base_values,
-        "reconstructed": explanation.base_values + explanation.values.sum(axis=1),
-        "prediction": _model_function(pipeline, task)(Z),
-    }).to_csv(out_dir / "shap_additivity.csv", index=False)
     _save_shap_plot(explanation, shap.plots.bar, out_dir / "shap_bar.png", options["max_display"])
     if len(sample) >= 2:
         _save_shap_plot(explanation, shap.plots.beeswarm, out_dir / "shap_beeswarm.png", options["max_display"])
@@ -293,9 +257,9 @@ def explain_run(pipeline, X, config, run, row_ids, task="classification"):
         if len(positions) == 1 and len(X) > 1:
             positions.append(len(X) - 1)
         rows = X.iloc[positions]
-    local_report, metadata = [], []
+    local_report = []
     if not rows.empty:
-        local, _, local_details = shap_explanation(pipeline, rows, background, options, task)
+        local, _, _ = shap_explanation(pipeline, rows, background, options, task)
         local_grouped = _group_shap(local, sources)
         for i, (index, row) in enumerate(rows.iterrows()):
             row_id = ids.loc[index]
@@ -305,45 +269,25 @@ def explain_run(pipeline, X, config, run, row_ids, task="classification"):
             contributions = local_grouped.iloc[i]
             _save_shap_plot(local[i], shap.plots.waterfall, out_dir / f"shap_waterfall_{token}.png", options["max_display"])
             _plot_local(contributions, row, row_id, prediction, base, unit, out_dir / f"shap_local_{token}.png", options["max_display"])
-            contributions.to_csv(out_dir / f"shap_local_{token}.csv", header=["contribution"])
-            row.to_csv(out_dir / f"inputs_{token}.csv", header=["prepared_value"])
-            metadata.append({
-                "id": row_id, "development_index": index, "prediction": prediction,
-                "base_value": base, "contribution_sum": float(local.values[i].sum()),
-                "method": local_details["method"],
-            })
             top = contributions.reindex(contributions.abs().sort_values(ascending=False).index).head(5)
             local_report.extend([
                 f"\nPurchase {row_id}: prediction={prediction:.4f} {unit}",
                 f"SHAP base={base:.4f}; contributions sum={local.values[i].sum():+.4f}",
                 top.to_string(),
             ])
-    pd.DataFrame(metadata).to_csv(out_dir / "local_summary.csv", index=False)
-    manifest = {
-        "task": task, "units": unit, "options": options, **details,
-        "missing_requested_ids": missing_ids, "selected_rows": metadata,
+    context = {
         "scope": "Final model on development rows only; regression uses actual returners with observed spend. No holdout or external-test data.",
         "inputs": "SHAP explains the selected, transformed model inputs. Dates/customer IDs remain context for fitted temporal steps; they are not separately attributed.",
         "grouping": "Onehot contributions are summed by original feature before averaging their absolute values. Encoded plots show transformed values, not raw categories.",
         "interpretation": "These are explanations of model predictions, not causal effects. Correlated features can share attribution. Background choice affects contributions.",
     }
-    (out_dir / "manifest.json").write_text(json.dumps(manifest, indent=2, default=str), encoding="utf-8")
-    top = importance.head(3)
     text = "\nSHAP explanations\n" + "\n".join([
-        f"Task: {task}; output units: {unit}", manifest["scope"], manifest["inputs"],
-        manifest["grouping"], manifest["interpretation"],
+        f"Task: {task}; output units: {unit}", context["scope"], context["inputs"],
+        context["grouping"], context["interpretation"],
         f"Method: {details['method']}; maximum additivity error: {details['max_additivity_error']:.6g}",
         f"Requested IDs not eligible: {missing_ids}",
         "\nGlobal mean |SHAP| grouped by original feature:", importance.to_string(),
         *local_report, f"SHAP files: {out_dir}",
     ])
     (out_dir / "explanations.txt").write_text(text, encoding="utf-8")
-    draft = [
-        f"# SHAP — {task}", "", f"Output units: {unit}.", "",
-        "## Three highest mean absolute SHAP contributions", "",
-        *[f"- {name}: {value:.5f}" for name, value in top.items()],
-        "", "## Local explanations", "", *local_report, "",
-        "Interpret the directions and customer context before copying this draft into the project README. These explanations do not establish causality.",
-    ]
-    (out_dir / "readme_summary.md").write_text("\n".join(draft), encoding="utf-8")
     return text
