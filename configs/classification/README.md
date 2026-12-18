@@ -35,6 +35,16 @@ All five use the same target (repeat_purchase_90d), six expanding-window folds, 
 | purchase_month | Cyclical | Target | Cyclical | Cyclical | Cyclical |
 | purchase_weekday | Cyclical | Cyclical | Cyclical | Cyclical | Cyclical |
 
+## Encoder overrides
+
+| Override | XGB | HGB | GB | RF | LR |
+|---|---|---|---|---|---|
+| Target | company_name, commercial_region | purchase_month | company_name, commercial_region, payment_type, salesperson | company_name, commercial_region, payment_type, salesperson | payment_type, commercial_region, company_name |
+| Cyclical | purchase_month, purchase_weekday | purchase_weekday | purchase_month, purchase_weekday | purchase_month, purchase_weekday | purchase_month, purchase_weekday |
+| Count | — | — | — | — | salesperson |
+
+No explicit OneHot or Ordinal overrides are configured. All other included categorical features use the default OneHot encoder.
+
 ## Numerical feature differences
 
 | Feature | XGB | HGB | GB | RF | LR |
