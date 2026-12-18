@@ -1,9 +1,41 @@
 """Run reports, scoreboard persistence and cleaning audit formatting."""
 import os
 from ast import literal_eval
+from pathlib import Path
 from textwrap import fill
 import pandas as pd
 import yaml
+
+
+CONFIGURATION_HEADING = "\n\n" + "=" * 70 + "\nEffective configuration (YAML):\n\n"
+
+
+def append_run_section(path, text):
+    """Add report-only details before the saved YAML footer."""
+    path = Path(path)
+    body = path.read_text(encoding="utf-8")
+    report, separator, settings = body.rpartition(CONFIGURATION_HEADING)
+    if separator:
+        body = report + "\n\n" + text.strip("\n") + separator + settings
+    else:
+        body += "\n\n" + text.strip("\n") + "\n"
+    path.write_text(body, encoding="utf-8")
+
+
+def format_classifier_selection(pipeline):
+    """Report fitted selector votes without refitting or changing its support."""
+    selector = pipeline.named_steps.get("select")
+    if selector is None:
+        return "Final feature selection: disabled."
+    names = pipeline.named_steps["prep"].get_feature_names_out()
+    anomaly = pipeline.named_steps.get("anomaly")
+    if anomaly is not None:
+        names = anomaly.get_feature_names_out(names)
+    table = pd.DataFrame({
+        "feature": names, "votes": selector.votes_, "kept": selector.get_support(),
+    })
+    return ("Final feature selection:\n" + table.to_string(index=False)
+            + f"\nFinal selector fallback: {selector.fallback_used_}")
 
 
 def save_run(results_dir: str, run: str, config: dict, report_text: str) -> str:
@@ -56,9 +88,7 @@ def save_run(results_dir: str, run: str, config: dict, report_text: str) -> str:
         f.write(
             header
             + report_text
-            + "\n\n"
-            + "=" * 70
-            + "\nEffective configuration (YAML):\n\n"
+            + CONFIGURATION_HEADING
             + settings
         )
     return path

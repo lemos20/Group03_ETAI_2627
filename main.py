@@ -26,7 +26,8 @@ from src.preprocessing import clean_dataset, drop_duplicate_rows, split_features
 from src.model import build_pipeline
 from src.evaluate import cross_validate_pipeline, cv_report, oof_classification_report, fairness_report, build_scorers, corrected_paired_test, evaluate_holdout
 from src.tuning import inner_cv_config, tune_pipeline, nested_cross_validate, tuning_report
-from src.results import save_run, save_and_report_scores, format_cleaning_report
+from src.results import (save_run, save_and_report_scores, format_cleaning_report,
+                         format_classifier_selection, append_run_section)
 
 
 def load_config(path: str = "config.yaml") -> dict:
@@ -264,9 +265,9 @@ def main():
     summary = final_scores[metric_order].agg(["mean", "std"]).T
     print(f"\n  Final CV metrics ({'nested CV' if tuning_enabled else 'untuned CV'})")
     print(summary.to_string(float_format=lambda value: f"{value:.3f}"))
-    fold_values = " | ".join(f"F{i}: {value:.3f}" for i, value in
-                             enumerate(final_scores["validation"], start=1))
-    print(f"  {selection_metric} by fold: {fold_values}")
+    print("\n  Per-fold validation metrics:")
+    print(final_scores[["fold", *metric_order, "gap"]].to_string(
+        index=False, float_format=lambda value: f"{value:.3f}"))
     comparison = f"  vs dummy: {final_scores['validation'].mean() - floor:+.3f}"
     if tuning_enabled:
         comparison += f" | vs untuned: {final_scores['validation'].mean() - untuned:+.3f}"
@@ -297,6 +298,7 @@ def main():
     print(f"  Refit: {len(X_dev):,} rows | Features: {len(feature_names)} | "
           f"Threshold: {final_threshold if final_threshold is not None else 'native'}")
     report += "\n\n" + feature_report
+    report += "\n\n" + format_classifier_selection(pipeline)
     refit = f"Final model: {model_type} refit on all {len(X_dev)} development rows."
     report += "\n" + refit + "\n"
 
@@ -380,8 +382,7 @@ def main():
             pipeline, X_dev, config, run, row_ids, task="classification",
         )
 
-        with open(path, "a", encoding="utf-8") as handle:
-            handle.write("\n\n" + explanation_text)
+        append_run_section(path, explanation_text)
 
         print(explanation_text)
 
