@@ -91,11 +91,21 @@ class RegressionAnomalyScore(TransformerMixin, BaseEstimator):
     Preserve the original values and keep every row.
     """
     def __init__(self, method="isolation_forest", n_neighbors=20, random_state=42):
+        """Configure the detector used to append an anomaly score to regression inputs.
+
+        The method, LOF neighbourhood size and random seed are passed to the
+        shared anomaly detector; original feature values remain unchanged.
+        """
         self.method = method
         self.n_neighbors = n_neighbors
         self.random_state = random_state
 
     def fit(self, X, y=None):
+        """Learn median imputation and an unsupervised detector on the training rows.
+
+        Imputation is local to the anomaly score calculation, not applied to
+        the original feature matrix passed downstream.
+        """
         self.n_features_in_ = X.shape[1]
         self.imputer_ = SimpleImputer(strategy="median", keep_empty_features=True)
         values = self.imputer_.fit_transform(X)
@@ -106,6 +116,11 @@ class RegressionAnomalyScore(TransformerMixin, BaseEstimator):
         return self
 
     def fit_transform(self, X, y=None, **fit_params):
+        """Fit and append one anomaly score per training row, preserving original inputs.
+
+        For LOF use its training negative_outlier_factor_ rather than novelty
+        scores on its own fitted observations.
+        """
         self.fit(X, y)
         if self.method == "lof":
             score = -self.detector_.detector_.negative_outlier_factor_
@@ -114,11 +129,17 @@ class RegressionAnomalyScore(TransformerMixin, BaseEstimator):
         return np.column_stack([X, score])
 
     def transform(self, X):
+        """Score unseen rows using the fitted imputer and anomaly detector.
+
+        Append the score to the original matrix without replacing its missing
+        values or refitting either component.
+        """
         check_is_fitted(self, "detector_")
         score = self.detector_.transform(self.imputer_.transform(X))[:, -1]
         return np.column_stack([X, score])
 
     def get_feature_names_out(self, input_features=None):
+        """Return the input feature names with anomaly_score appended as the last column."""
         check_is_fitted(self, "detector_")
         names = input_features if input_features is not None else [f"x{i}" for i in range(self.n_features_in_)]
         return np.append(np.asarray(names, dtype=object), "anomaly_score")
@@ -128,12 +149,19 @@ class RegressionTemporalTargetEncoder(TransformerMixin, BaseEstimator):
 
     def __init__(self, alpha=10.0, horizon_days=90,
                  date_column="purchase_date", initial_prior=0.0):
+        """Set smoothing, the maturity delay and the initial global prior.
+
+        alpha weights the date-specific global target mean. horizon_days defines
+        when a purchase target becomes available. initial_prior is the fallback
+        when no fitted target is mature, in the same units as the supplied target.
+        """
         self.alpha = alpha
         self.horizon_days = horizon_days
         self.date_column = date_column
         self.initial_prior = initial_prior
 
     def _dates(self, X):
+        """Parse purchase dates to nanosecond precision and reject missing or invalid dates."""
         dates = pd.to_datetime(X[self.date_column], errors="coerce")
         if dates.isna().any():
             raise ValueError("Temporal target encoding requires valid purchase dates.")
@@ -141,12 +169,23 @@ class RegressionTemporalTargetEncoder(TransformerMixin, BaseEstimator):
 
     @staticmethod
     def _history(frame):
+        """Return sorted availability dates and prefix target sums, starting with zero.
+
+        The initial zero supports a prefix-sum lookup for any mature row count,
+        including the case where no labels are yet available.
+        """
         return (
             frame["available_date"].to_numpy(dtype="datetime64[ns]"),
             np.r_[0.0, frame["target"].to_numpy(dtype=float).cumsum()],
         )
 
     def fit(self, X, y):
+        """Store date-indexed sums of the supplied finite regression targets.
+
+        Use only the supplied training rows; define availability as purchase date
+        plus horizon_days. Build a global lookup and one for each observed category
+        so future transformations can use only labels mature at each query date.
+        """
         if not np.isfinite(self.alpha) or self.alpha < 0:
             raise ValueError("alpha must be finite and non-negative.")
         if not np.isfinite(self.horizon_days) or self.horizon_days < 0:
@@ -176,6 +215,13 @@ class RegressionTemporalTargetEncoder(TransformerMixin, BaseEstimator):
         return self
 
     def transform(self, X):
+        """Encode each category using its mature-target mean smoothed toward the global mean.
+
+        Only fitted labels with availability dates strictly before the query date
+        contribute to the means. Missing and unseen categories use the date-specific
+        global prior; before any label is mature, use initial_prior. Output one
+        numeric feature per categorical column, without the lookup date itself.
+        """
         check_is_fitted(self, "category_history_")
         dates = self._dates(X)
         global_dates, global_sums = self.global_history_
@@ -200,6 +246,7 @@ class RegressionTemporalTargetEncoder(TransformerMixin, BaseEstimator):
         return out
 
     def get_feature_names_out(self, input_features=None):
+        """Return the fitted category feature names in transform order, excluding the date."""
         check_is_fitted(self, "category_history_")
         return np.asarray(self.columns_, dtype=object)
 

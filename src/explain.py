@@ -31,6 +31,7 @@ def check_shap_dependencies():
 
 
 def _inner(pipeline):
+    """Return the fitted feature pipeline, unwrapping a transformed-target regressor."""
     return pipeline.regressor_ if isinstance(pipeline, TransformedTargetRegressor) else pipeline
 
 
@@ -100,6 +101,12 @@ def _model_function(pipeline, task):
         return lambda z: model.predict_proba(np.asarray(z))[:, positive]
 
     def predict(z):
+        """Predict from the already transformed feature matrix.
+
+        Reproduce the fitted pipeline's optional non-negative clipping and inverse
+        target transformation so regression SHAP values explain the final output
+        in spending units rather than an intermediate target scale.
+        """
         values = model.predict(np.asarray(z))
         if getattr(inner, "nonnegative_predictions", False):
             values = np.maximum(values, 0)
@@ -148,6 +155,11 @@ def shap_explanation(pipeline, X, X_background, options, task="classification"):
             """Keep small input differences that can cross a tree split."""
 
             def invariants(self, x):
+                """Identify background values exactly equal to the query, treating NaNs as equal.
+
+                Zero tolerance prevents a small numerical difference that crosses a tree
+                split from being incorrectly treated as invariant by the masker.
+                """
                 return np.isclose(
                     x, self.data, rtol=0.0, atol=0.0, equal_nan=True,
                 )
@@ -179,11 +191,21 @@ def shap_explanation(pipeline, X, X_background, options, task="classification"):
 
 
 def _group_shap(explanation, sources):
+    """Sum signed SHAP contributions per row by their original feature.
+
+    Group encoded columns rather than their absolute values to preserve the
+    additive decomposition of the prediction.
+    """
     grouped = pd.DataFrame(explanation.values).T.groupby(sources, sort=False).sum().T
     return grouped
 
 
 def _save_shap_plot(explanation, function, path, max_display):
+    """Save a non-interactive SHAP plot with the displayed feature count capped.
+
+    Close matplotlib figures after writing the image to avoid accumulating
+    open figures across global and local explanations.
+    """
     function(explanation, max_display=min(max_display, len(explanation.feature_names)), show=False)
     plt.tight_layout()
     plt.savefig(path, dpi=150, bbox_inches="tight")
@@ -191,6 +213,10 @@ def _save_shap_plot(explanation, function, path, max_display):
 
 
 def _plot_grouped(importance, unit, path, max_display):
+    """Save the top original features ranked by mean absolute grouped SHAP value.
+
+    The horizontal axis uses the explained output's units (probability or EUR).
+    """
     selected = importance.head(max_display).iloc[::-1]
     fig, axis = plt.subplots(figsize=(8, .35 * len(selected) + 2))
     axis.barh(selected.index, selected.values, color="#eb6834")
@@ -202,6 +228,11 @@ def _plot_grouped(importance, unit, path, max_display):
 
 
 def _plot_local(contributions, row, row_id, prediction, base, unit, path, max_display):
+    """Plot the largest absolute grouped contributions for one purchase.
+
+    Show their signed direction alongside the prepared input values, and
+    identify the SHAP base value and final prediction in the requested units.
+    """
     selected = contributions.reindex(contributions.abs().sort_values(ascending=False).index).head(max_display).iloc[::-1]
     labels = []
     for name in selected.index:

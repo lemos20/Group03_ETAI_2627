@@ -30,6 +30,11 @@ def oblique_random_forest(n_estimators: int = 100, n_components: int = 10, densi
 
 
 def adaboost(max_depth: int = 1, **params):
+    """Build an AdaBoost classifier with a decision tree of the requested depth.
+
+    The remaining parameters are forwarded to AdaBoostClassifier; fitting is
+    deferred to the training pipeline.
+    """
     return AdaBoostClassifier(estimator=DecisionTreeClassifier(max_depth=max_depth), **params)
 
 
@@ -48,6 +53,11 @@ _MODELS = {
 
 
 def build_model(model_config: dict):
+    """Instantiate the configured classifier without fitting it.
+
+    Resolve model.type against the supported model registry and forward
+    model.params to its factory. Reject unknown model types explicitly.
+    """
     model_type = model_config["type"]
     params = model_config.get("params") or {}
     if model_type not in _MODELS:
@@ -58,10 +68,20 @@ def build_model(model_config: dict):
 class ThresholdPipeline(Pipeline):
     """Binary classifier pipeline with a cloneable decision threshold."""
     def __init__(self, steps, *, memory=None, verbose=False, decision_threshold=0.5):
+        """Keep the positive-class decision threshold as a cloneable pipeline parameter.
+
+        The threshold changes predicted class labels, not predicted probabilities,
+        so it can be selected independently during CV.
+        """
         super().__init__(steps, memory=memory, verbose=verbose)
         self.decision_threshold = decision_threshold
 
     def predict(self, X, **params):
+        """Return 1 when the fitted positive-class probability reaches the threshold.
+
+        Require a threshold in [0, 1] and fitted binary classes ordered as [0, 1]
+        so the second probability column unambiguously represents repeat purchase.
+        """
         if not 0 <= self.decision_threshold <= 1:
             raise ValueError("decision_threshold must be between 0 and 1.")
         if not np.array_equal(self.classes_, [0, 1]):
@@ -103,10 +123,21 @@ def build_pipeline(preprocessing_config: dict, model_config: dict, selection_con
 class VoteSelector(SelectorMixin, BaseEstimator):
     """Select features using votes from three fitted models."""
     def __init__(self, min_votes: int = 2, random_state=None):
+        """Set the number of votes needed to keep a feature and the voters' random seed.
+
+        Valid thresholds are one, two or three votes from the classification voters.
+        """
         self.min_votes = min_votes
         self.random_state = random_state
 
     def fit(self, X, y):
+        """Learn a feature mask using only the supplied training fold.
+
+        Random forest and gradient boosting vote for importances above their own
+        mean; the L1 logistic model votes for |coefficient| > 1e-8. Keep features
+        with enough votes. If none qualify, retain the feature ranked highest by
+        votes, breaking ties with random forest importance.
+        """
         if self.min_votes not in (1, 2, 3):
             raise ValueError('min_votes must be 1, 2 or 3.')
         self.n_features_in_ = X.shape[1]
@@ -125,5 +156,7 @@ class VoteSelector(SelectorMixin, BaseEstimator):
         return self
 
     def _get_support_mask(self):
+        """Return the fitted Boolean mask in the original transformed-feature order."""
         check_is_fitted(self, 'support_')
         return self.support_
+
