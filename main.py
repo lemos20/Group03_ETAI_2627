@@ -30,6 +30,11 @@ from src.results import save_run, save_and_report_scores, format_cleaning_report
 
 
 def load_config(path: str = "config.yaml") -> dict:
+    """Load the YAML and resolve the selected classifier's parameters.
+
+    Use model.type to select an entry in models and resolve its parameters and
+    optional decision_threshold. Older configurations with model.params still work.
+    """
     with open(path, "r") as f:
         config = yaml.safe_load(f)
 
@@ -53,6 +58,13 @@ def load_config(path: str = "config.yaml") -> dict:
 
 
 def main():
+    """Train and evaluate the classifier selected in the optional CLI config.
+
+    Prepare the data, reserve an optional temporal holdout, and evaluate the
+    pipeline using temporal CV (nested when tuning is enabled). Refit on the
+    development set only, then save reports, the scoreboard and the fitted
+    artifact. Holdout and external test rows are not used in that refit.
+    """
     config_file = sys.argv[1] if len(sys.argv) > 1 else "config.yaml"
     config = load_config(config_file)
 

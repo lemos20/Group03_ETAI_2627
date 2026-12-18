@@ -78,10 +78,19 @@ def build_regression_model(model_config):
 class RegressionPipeline(Pipeline):
     """A regression pipeline with a consistent optional non-negative decision rule."""
     def __init__(self, steps, *, memory=None, verbose=False, nonnegative_predictions=True):
+        """Configure whether negative regressor outputs are clipped to zero at predict time.
+
+        Keep the decision rule a cloneable parameter shared by CV and deployment.
+        """
         super().__init__(steps, memory=memory, verbose=verbose)
         self.nonnegative_predictions = nonnegative_predictions
 
     def predict(self, X, **params):
+        """Predict spend with the fitted pipeline and optionally clip negative outputs.
+
+        If a TransformedTargetRegressor wraps this pipeline, clipping occurs in
+        the model's target scale before the outer inverse transformation.
+        """
         values = super().predict(X, **params)
         return np.maximum(values, 0.0) if self.nonnegative_predictions else values
 
@@ -96,12 +105,26 @@ class RegressionVoteSelector(SelectorMixin, BaseEstimator):
     """
     def __init__(self, min_votes=2, random_state=42,
                  forest_estimators=100, lasso_alpha=0.01):
+        """Configure the regression voters and the feature-retention threshold.
+
+        min_votes=0 bypasses selection; thresholds 1-3 require agreement from the
+        voters. forest_estimators sets the forest size and lasso_alpha controls the
+        Lasso penalty on standardized inputs and target.
+        """
         self.min_votes = min_votes
         self.random_state = random_state
         self.forest_estimators = forest_estimators
         self.lasso_alpha = lasso_alpha
 
     def fit(self, X, y):
+        """Learn feature votes from the supplied training fold only.
+
+        Median-impute the voters' inputs without modifying the data passed to the
+        final regressor. Forest and boosting importances above their own means
+        earn votes, as do standardized Lasso coefficients with |coefficient| > 1e-8.
+        A zero threshold keeps all features; if none meet a positive threshold,
+        retain the highest-voted feature, breaking ties by forest importance.
+        """
         if self.min_votes not in (0, 1, 2, 3):
             raise ValueError("min_votes must be 0, 1, 2 or 3")
         self.n_features_in_ = X.shape[1]
@@ -138,14 +161,21 @@ class RegressionVoteSelector(SelectorMixin, BaseEstimator):
         return self
 
     def _more_tags(self):
+        """Declare support for missing feature values through the legacy sklearn tags API."""
         return {"allow_nan": True}
 
     def __sklearn_tags__(self):
+        """Declare NaN support through the current sklearn estimator tags API.
+
+        The voters impute their input internally, so the selector can preserve
+        missing values for the downstream estimator.
+        """
         tags = super().__sklearn_tags__()
         tags.input_tags.allow_nan = True
         return tags
 
     def _get_support_mask(self):
+        """Return the fitted Boolean mask used to select the original feature columns."""
         check_is_fitted(self, "support_")
         return self.support_
 

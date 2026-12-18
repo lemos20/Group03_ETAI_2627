@@ -46,6 +46,12 @@ def flag_invalid_values(df: pd.DataFrame, rules: dict) -> pd.DataFrame:
 
 
 def _canonicalize_categories(df: pd.DataFrame, columns_and_maps: dict, placeholder_tokens: set) -> pd.DataFrame:
+    """Normalize configured categorical spellings without modifying the input frame.
+
+    Trim whitespace, match case-insensitively against each category mapping,
+    and replace configured placeholder tokens with missing values. Leave
+    unmapped spellings otherwise unchanged.
+    """
     out = df.copy()
     for col, mapping in columns_and_maps.items():
         if col not in out.columns:
@@ -172,11 +178,23 @@ class HistoricalRepeatFeatures(TransformerMixin, BaseEstimator):
     """Use only fitted training labels strictly mature before each query date."""
 
     def __init__(self, alpha=2, horizon_days=90, include_missing_in_prior=False):
+        """Configure the maturity window and smoothing of repeat-purchase rates.
+
+        alpha controls the weight of the global prior. horizon_days delays label
+        availability; include_missing_in_prior allows labels with missing customer
+        IDs to contribute to the global prior, but not to a customer-specific rate.
+        """
         self.alpha = alpha
         self.horizon_days = horizon_days
         self.include_missing_in_prior = include_missing_in_prior
 
     def fit(self, X, y):
+        """Index training repeat labels by their availability dates.
+
+        A label becomes available on purchase_date plus horizon_days. Store sorted
+        dates and cumulative target sums globally and per customer so transform
+        can restrict each lookup to labels already mature before its query date.
+        """
         if self.alpha < 0 or self.horizon_days < 90:
             raise ValueError("Invalid historical repeat configuration.")
         history = X[["customer_id", "purchase_date"]].copy()
@@ -199,6 +217,13 @@ class HistoricalRepeatFeatures(TransformerMixin, BaseEstimator):
         return self
 
     def transform(self, X):
+        """Append a customer's mature-label count and smoothed historical repeat rate.
+
+        Use only fitted labels with availability dates strictly before the query
+        date; smooth customer rates toward the date-specific global prior.
+        Unseen customers receive that prior, and rows with invalid dates retain
+        a zero count and rate of 0.5. No query labels or refitting are used.
+        """
         out = X.copy()
         dates = pd.to_datetime(out["purchase_date"], errors="coerce").to_numpy(dtype="datetime64[ns]")
         counts = np.zeros(len(out), dtype=int)
@@ -221,6 +246,7 @@ class HistoricalRepeatFeatures(TransformerMixin, BaseEstimator):
         return out
 
     def get_feature_names_out(self, input_features=None):
+        """Preserve input feature names and append the historical count and rate names."""
         if input_features is None:
             input_features = self.feature_names_in_
         return np.append(np.asarray(input_features, dtype=object),
@@ -236,17 +262,32 @@ class TemporalTargetEncoder(TransformerMixin, BaseEstimator):
     """
 
     def __init__(self, alpha=10.0, horizon_days=90, date_column="purchase_date"):
+        """Set the smoothing weight, label-maturity horizon and lookup date column.
+
+        The date is used for as-of label lookups, not emitted as an encoded feature.
+        """
         self.alpha = alpha
         self.horizon_days = horizon_days
         self.date_column = date_column
 
     def _history_input(self, X, column):
+        """Adapt one categorical feature and its purchase dates to the repeat-rate helper.
+
+        Use the category in place of the customer ID so the same temporal smoothing
+        logic can be applied without encoding the purchase date itself.
+        """
         return pd.DataFrame({
             "customer_id": X[column],
             "purchase_date": X[self.date_column],
         }, index=X.index)
 
     def fit(self, X, y):
+        """Fit a separate temporal repeat-rate encoder for every categorical column.
+
+        Require binary 0/1 targets. Each encoder uses its supplied training labels,
+        with missing categories included in the global prior but not a category
+        group. The purchase date column is excluded from the encoded output.
+        """
         if not np.isfinite(self.alpha) or self.alpha < 0:
             raise ValueError("Temporal target encoding alpha must be finite and non-negative.")
         target = np.asarray(y)
@@ -264,6 +305,12 @@ class TemporalTargetEncoder(TransformerMixin, BaseEstimator):
         return self
 
     def transform(self, X):
+        """Replace each category with its smoothed, date-specific mature-label rate.
+
+        Return one numeric column per categorical input, in fitted order, with
+        unseen or missing categories falling back to the date-specific global prior.
+        Only the encoders learned at fit time are used.
+        """
         check_is_fitted(self, "encoders_")
         out = pd.DataFrame(index=X.index)
         for col, encoder in self.encoders_.items():
@@ -272,6 +319,7 @@ class TemporalTargetEncoder(TransformerMixin, BaseEstimator):
         return out
 
     def get_feature_names_out(self, input_features=None):
+        """Return the fitted categorical column names, excluding the lookup date column."""
         check_is_fitted(self, "encoders_")
         return np.asarray(self.columns_, dtype=object)
 
@@ -287,11 +335,21 @@ class AnomalyScore(TransformerMixin, BaseEstimator):
     """
 
     def __init__(self, method: str = "isolation_forest", n_neighbors: int = 20, random_state=None):
+        """Configure isolation forest or novelty-mode LOF.
+
+        n_neighbors determines the LOF neighbourhood size; random_state controls
+        the isolation forest's stochastic fitting.
+        """
         self.method = method
         self.n_neighbors = n_neighbors
         self.random_state = random_state
 
     def fit(self, X, y=None):
+        """Fit an unsupervised anomaly detector on the preprocessed training matrix.
+
+        The target is ignored. Novelty-mode LOF permits later scoring of unseen
+        rows without refitting on validation or prediction data.
+        """
         if self.method == "isolation_forest":
             self.detector_ = IsolationForest(random_state=self.random_state)
         elif self.method == "lof":
@@ -310,9 +368,15 @@ class AnomalyScore(TransformerMixin, BaseEstimator):
         return self.transform(X)
 
     def transform(self, X):
+        """Append the negated fitted detector score to the original input matrix.
+
+        Larger scores indicate more unusual observations. This transformation
+        neither removes rows nor changes the existing predictors.
+        """
         return np.column_stack([X, -self.detector_.score_samples(X)])
 
     def get_feature_names_out(self, input_features=None):
+        """Return the original feature names followed by anomaly_score."""
         if input_features is None:
             input_features = [f"x{i}" for i in range(self.n_features_in_)]
         return np.append(np.asarray(input_features, dtype=object), "anomaly_score")
@@ -322,9 +386,14 @@ class CyclicalEncoder(TransformerMixin, BaseEstimator):
     """Encode periodic numeric categories as sine and cosine coordinates."""
 
     def __init__(self, periods=None):
+        """Set the period for each numeric calendar feature, e.g. 12 months or 7 weekdays."""
         self.periods = periods
 
     def fit(self, X, y=None):
+        """Record input column order and validate that every period is finite and positive.
+
+        No target information or observed category frequencies are learned.
+        """
         self.feature_names_in_ = np.asarray(X.columns, dtype=object)
         self.n_features_in_ = X.shape[1]
 
@@ -336,6 +405,11 @@ class CyclicalEncoder(TransformerMixin, BaseEstimator):
         return self
 
     def transform(self, X):
+        """Map each numeric value to sin(2*pi*value/period) and cos(2*pi*value/period).
+
+        The two coordinates preserve cyclic proximity, including values on
+        opposite sides of a calendar boundary such as December and January.
+        """
         check_is_fitted(self, "feature_names_in_")
         out = pd.DataFrame(index=X.index)
 
@@ -347,6 +421,7 @@ class CyclicalEncoder(TransformerMixin, BaseEstimator):
         return out
 
     def get_feature_names_out(self, input_features=None):
+        """Return sine and cosine feature names in the same order as transform emits them."""
         check_is_fitted(self, "feature_names_in_")
         return np.asarray([
             name
@@ -580,6 +655,15 @@ def add_engineered_features(
     df: pd.DataFrame,
     date_col: str = "purchase_date",
 ) -> pd.DataFrame:
+    """Derive behavioural, financial and calendar predictors from each purchase row.
+
+    Use provided historical aggregates to compute relative recency, spending
+    and frequency trends, variability and recent shares. Also derive calendar
+    features, purchase frequency per 30 days, discount and margin ratios.
+    Non-positive ratio denominators become missing rather than dividing by zero;
+    the trend ratios use a stabilizing offset. No new transaction history is
+    reconstructed and neither future target is required.
+    """
     out = df.copy()
 
     # Recency relative to the customer's usual purchase interval
