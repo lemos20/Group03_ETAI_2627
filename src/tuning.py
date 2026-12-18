@@ -106,6 +106,8 @@ def nested_cross_validate(pipeline, X, y, extras, outer_cv,config, scorers, sele
         if return_predictions:
             oof_pred[val_idx] = best_pipeline.predict(X_val)
         rows.append({"fold": fold,"train": train_score,"validation": val_scores[selection_metric],"gap": train_score - val_scores[selection_metric],**val_scores,"inner_best": study.best_value,**study.best_params})
+        fold_metrics = " | ".join(f"{name.upper()}={value:.3f}" for name, value in val_scores.items())
+        print(f"Fold {fold} | nested | {fold_metrics}", flush=True)
 
     if return_predictions:
         return pd.DataFrame(rows), oof_proba, oof_pred

@@ -26,6 +26,7 @@ from src.regression_preprocessing import (
 from src.regression_evaluate import regression_metrics, evaluate_regression_holdout, cross_validate_regression, selection_details
 from src.regression_results import save_regression_run, save_regression_pipeline, append_regression_scoreboard, print_regression_fold, summarize_regression_scores, regression_feature_table, build_regression_report, build_regression_scoreboard_row, print_regression_scoreboard
 from src.regression_tuning import SCORERS, nested_cross_validate_regression, tune_final_regression
+from src.results import append_run_section, format_cleaning_report
 
 
 def run_regression(config_path="config.yaml", *, model=None):
@@ -66,7 +67,9 @@ def run_regression(config_path="config.yaml", *, model=None):
 
     # Load and prepare the configured training data.
     frame = load_data(config["data"]["path"])
+    raw_count = len(frame)
     frame, _ = drop_empty_rows(frame)
+    empty_removed = raw_count - len(frame)
     frame = frame.reset_index(drop=True)
     if config.get("cleaning", {}).get("enabled", True):
         history = build_history(frame)
@@ -74,6 +77,7 @@ def run_regression(config_path="config.yaml", *, model=None):
     else:
         frame = prepare_transaction_features(frame)
 
+    cleaning_report = format_cleaning_report(frame)
     frame = clean_dataset(frame, config["diagnostics"], config["data"])
 
     frame = drop_duplicate_rows(
@@ -193,15 +197,60 @@ def run_regression(config_path="config.yaml", *, model=None):
 
     missing_returners = int((returned & ~eligible).sum())
 
-    print(
-        f"Regression model: {model_name} | "
-        f"metric: {metric} | nested tuning: {tuned}",
-        flush=True,
+    print("\n" + "=" * 64)
+    print(f"{model_name.upper()} | Run {run} | Metric: {metric.upper()} | Regression")
+    print("=" * 64)
+    print("[1/4] Data & configuration", flush=True)
+    data_summary = (
+        f"Raw: {raw_count:,} rows | Empty removed: {empty_removed:,} | "
+        f"Cleaning: {'on' if config.get('cleaning', {}).get('enabled', True) else 'off'} | "
+        f"Prepared: {len(frame):,}"
     )
-    print(
-        f"Returners excluded due to missing spend: " f"{missing_returners}", flush=True
-    )
-    print(f"Report: {report_path}", flush=True)
+    holdout_summary = f"{len(X_holdout):,} rows (final evaluation)" if holdout_enabled else "off"
+    cv_config = config["cv"]
+    encoder_default = prep_config.get("encoder") or "unknown"
+    encoder_overrides = {
+        name: columns for name, columns in (prep_config.get("encoder_overrides") or {}).items()
+        if columns
+    }
+    encoder_display = " + ".join(dict.fromkeys([encoder_default, *encoder_overrides]))
+    selection_summary = (f"on (min_votes={selection.get('min_votes', 2)})"
+                         if selection.get("enabled") else "off")
+    anomaly_method = (reg.get("anomaly_config") or {}).get("method", "none")
+    train_sizes = [len(t) for t, _ in outer_observed]
+    val_sizes = [len(v) for _, v in outer_observed]
+    min_gap = min((dates.iloc[v].min() - dates.iloc[t].max()).days for t, v in outer_full)
+
+    data_lines = [
+        data_summary,
+        f"Development: {len(X_dev):,} rows | Holdout: {holdout_summary}",
+        f"Eligible returners: {len(observed):,} | Returners excluded due to missing spend: {missing_returners}",
+        f"Cutoff: {cutoff} | CV: {cv_config['method']} ({len(outer_full)} folds)",
+        f"Eligible train/fold: {min(train_sizes):,}-{max(train_sizes):,} | "
+        f"Val/fold: {min(val_sizes):,}-{max(val_sizes):,} | Min observed gap (full folds): {min_gap}d",
+        f"Encoder: {encoder_display} | Scaler: {prep_config.get('scaler')} | "
+        f"Imputation: {prep_config.get('imputation', {}).get('numeric_strategy')}",
+    ]
+    if encoder_overrides:
+        data_lines.append(f"Encoder overrides: {encoder_overrides}")
+    data_lines.append(f"Selection: {selection_summary} | Anomaly: {anomaly_method} | "
+                      f"Tuning: {'on' if tuned else 'off'}")
+    for line in data_lines:
+        print(f"  {line}")
+
+    split_lines = ["Temporal CV fold dates (full purchase windows):"]
+    for fold, ((t, v), (tr, va)) in enumerate(zip(outer_full, outer_observed), start=1):
+        split_lines.append(
+            f"  Fold {fold}: train={len(t)} [{dates.iloc[t].min().date()}, {dates.iloc[t].max().date()}] "
+            f"validation={len(v)} [{dates.iloc[v].min().date()}, {dates.iloc[v].max().date()}] "
+            f"gap={(dates.iloc[v].min() - dates.iloc[t].max()).days} days | "
+            f"eligible train={len(tr)}, val={len(va)}"
+        )
+    print("\n[2/4] Cross-validation (dummy + model)", flush=True)
+    if tuned:
+        print(f"  Nested CV: {options.get('n_trials', 10)} trials per study | "
+              f"Jobs: {options.get('n_jobs', 1)}", flush=True)
+    print(f"  Report: {report_path}", flush=True)
 
     temporal_encoding = {
         "prediction_horizon_days": config["data"]["prediction_horizon_days"],
@@ -250,14 +299,26 @@ def run_regression(config_path="config.yaml", *, model=None):
             y_spend.iloc[np.flatnonzero(valid_oof)], oof[valid_oof]
         )
 
-        print("\nMean and sample standard deviation:", flush=True)
-        print(summary.to_string(), flush=True)
+        print("\n[3/4] Tuning & final evaluation", flush=True)
+        if not tuned:
+            print("  Tuning disabled")
+        print(f"\n  Final CV metrics ({'nested CV' if tuned else 'untuned CV'})")
+        print(summary.to_string(float_format=lambda value: f"{value:.3f}"), flush=True)
+        final_phase = "nested" if tuned else "untuned"
+        final_rows = scores.loc[(scores["model"] == model_name) & (scores["phase"] == final_phase)]
+        print("\n  Per-fold validation metrics:")
+        print(final_rows[["fold", "mae", "rmse", "r2", "gap"]].to_string(
+            index=False, float_format=lambda value: f"{value:.3f}"))
+        gap_label = "train - val" if metric == "r2" else "val - train"
+        print(f"  Generalization gap ({gap_label}): {final_rows['gap'].mean():+.3f} "
+              "(positive means worse validation performance)")
 
         final_pipeline = clone(pipeline)
         final_params = {}
 
         final_study = None
         if tuned:
+            print("  Final hyperparameter search on development set", flush=True)
             final_pipeline, final_study = tune_final_regression(
                 pipeline,
                 X_dev,
@@ -274,6 +335,7 @@ def run_regression(config_path="config.yaml", *, model=None):
         # Fit the deployment pipeline on all eligible development rows.
         final_idx = np.flatnonzero(eligible.to_numpy())
 
+        print("\n[4/4] Final refit & outputs", flush=True)
         final_pipeline.fit(X_dev.iloc[final_idx], y_spend.iloc[final_idx])
 
         # Assess the locked holdout only after all development-only tuning
@@ -304,6 +366,8 @@ def run_regression(config_path="config.yaml", *, model=None):
         )
 
         feature_table = regression_feature_table(target_estimator)
+        print(f"  Refit: {len(final_idx):,} rows | Features: {int(feature_table['kept'].sum())} "
+              f"| Holdout: {holdout_summary}")
         report_text = build_regression_report(
             config,
             cutoff=cutoff,
@@ -319,6 +383,8 @@ def run_regression(config_path="config.yaml", *, model=None):
             fallback_used=selection_details(final_pipeline)["fallback_used"],
             model_path=model_path,
         )
+        report_text = ("\n".join(data_lines) + "\n\n" + "\n".join(split_lines)
+                       + "\n\n" + report_text + cleaning_report)
         report_path = save_regression_run(results_dir, run, config, report_text)
 
     row = build_regression_scoreboard_row(
@@ -351,20 +417,19 @@ def run_regression(config_path="config.yaml", *, model=None):
             task="regression",
         )
 
-        with open(report_path, "a", encoding="utf-8") as handle:
-            handle.write("\n\n" + explanation_text)
+        append_run_section(report_path, explanation_text)
 
         print(explanation_text)
 
 
-    print_regression_scoreboard(runs, metric, fingerprint)
+    board, best_report = print_regression_scoreboard(runs, metric, fingerprint, run=run)
+    append_run_section(report_path, "Scoreboard:\n" + board)
 
-    print(
-        f"\nReport: {report_path}\n"
-        f"Scoreboard: {scoreboard}\n"
-        f"Saved model: {model_path}",
-        flush=True,
-    )
+    print("\nSaved files")
+    print(f"  Report:     {report_path}")
+    print(f"  Scoreboard: {scoreboard}")
+    print(f"  Model:      {model_path}")
+    print("\n" + best_report)
 
     return scores, summary
 

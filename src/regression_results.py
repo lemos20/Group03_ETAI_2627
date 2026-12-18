@@ -9,7 +9,7 @@ import pandas as pd
 import joblib
 import yaml
 
-from src.results import save_scores as append_regression_scoreboard
+from src.results import CONFIGURATION_HEADING, save_scores as append_regression_scoreboard
 from src.regression_tuning import natural_regression_score
 from src.regression_evaluate import selection_details
 
@@ -57,9 +57,7 @@ def save_regression_run(results_dir, run, config, report_text):
     path.write_text(
         header
         + report_text
-        + "\n\n"
-        + "=" * 70
-        + "\nEffective configuration (YAML):\n\n"
+        + CONFIGURATION_HEADING
         + settings,
         encoding="utf-8",
     )
@@ -314,29 +312,50 @@ def build_regression_scoreboard_row(
     return row
 
 
-def print_regression_scoreboard(runs, metric, fingerprint):
-    """Print comparable runs sorted by the selected metric."""
+def print_regression_scoreboard(runs, metric, fingerprint, *, run=None):
+    """Print a compact ranking, returning the full table and best-run summary."""
     comparable = runs.loc[
         (runs["metric"] == metric) & (runs["comparison_fingerprint"] == fingerprint)
     ]
+    ranked = comparable.sort_values("mean", ascending=metric != "r2").copy()
+    board = ranked.reindex(columns=[
+        "run", "model", "tuned", "feature_selection", "anomaly", "metric", "mean", "std",
+        "min_votes", "n_features", "encoder", "scaler", "imputation", "final_params",
+    ]).to_string(index=False, float_format=lambda value: f"{value:.3f}")
 
-    board = comparable.sort_values("mean", ascending=metric != "r2")
+    ranked.insert(0, "rank", range(1, len(ranked) + 1))
+    ranked["current"] = ranked["run"].astype(str).eq(str(run)).map({True: "*", False: ""})
+    compact = ranked.head(10)
+    if not compact["current"].eq("*").any():
+        compact = pd.concat([compact, ranked[ranked["current"].eq("*")]])
+    compact = compact.reindex(columns=[
+        "rank", "current", "model", "mean", "std", "tuned", "feature_selection", "n_features", "encoder",
+    ]).rename(columns={
+        "current": "", "mean": metric, "feature_selection": "FS", "n_features": "n_feat",
+    })
+    print(f"\nScoreboard | Top {min(10, len(ranked))} of {len(ranked)} comparable runs | * current run")
+    print(compact.to_string(index=False, float_format=lambda value: f"{value:.3f}"), flush=True)
 
-    print("\nRegression scoreboard " "(same data, targets and folds):", flush=True)
-
-    print(
-        board[
-            [
-                "run",
-                "model",
-                "tuned",
-                "feature_selection",
-                "anomaly",
-                "metric",
-                "mean",
-                "std",
-            ]
-        ].to_string(index=False),
-        flush=True,
-    )
-
+    best_report = "Best comparable run: no valid scores available."
+    valid = ranked.dropna(subset=["mean"])
+    if not valid.empty:
+        best = valid.iloc[0]
+        current = " | current" if str(best["run"]) == str(run) else ""
+        lines = [
+            f"Best run: {best['run']} | {best['model']} | "
+            f"{metric.upper()} {best['mean']:.3f} ± {best['std']:.3f}{current}"
+        ]
+        for label, key in (
+            ("Tuned", "tuned"), ("FS", "feature_selection"), ("Votes", "min_votes"),
+            ("Features", "n_features"), ("Encoder", "encoder"), ("Scaler", "scaler"),
+            ("Imputation", "imputation"), ("Anomaly", "anomaly"),
+        ):
+            value = best.get(key)
+            if pd.notna(value):
+                lines.append(f"  {label}: {value}")
+        overrides = best.get("final_params")
+        if pd.notna(overrides) and str(overrides).strip() not in ("", "{}"):
+            lines.append(f"  Optuna overrides: {overrides}")
+        lines.append(f"  Report: {best.get('report_path', 'not recorded')}")
+        best_report = "\n".join(lines)
+    return board, best_report
