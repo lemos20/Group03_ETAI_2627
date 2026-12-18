@@ -95,4 +95,4 @@ Here is a simple comparison of the best scores from our models
 | HistGradientBoosting | 0.788 ± 0.054 | 0.810 ± 0.049 | −0.029 | 0.81055 |
 | Gradient Boosting | 0.788 ± 0.057 | 0.807 ± 0.039 | −0.020 | 0.80676 |
 | Random Forest | 0.795 ± 0.051 | 0.811 ± 0.038 | −0.021 | 0.80778 |
-| Logistic Regression | — | — | — | — |
+| Logistic Regression | 0.795 ± 0.042 | 0.800 ± 0.036 | -0.052 | 0.79036 |
