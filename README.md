@@ -42,7 +42,6 @@
 ├── predict.py                           # entry point: predict a new CSV with the saved model
 ├── regression.py                        # entry point: regression workflow / pipeline
 ├── config.yaml                          # active tunable settings and hyperparameters
-├── config_antigo_atualizado.yaml        # legacy/previous config file
 ├── requirements.txt                     # Python dependencies
 ├── README.md                            # project documentation
 ├── .gitignore                           # git ignore rules (e.g., venv/, local artifacts)
@@ -74,13 +73,10 @@
 │   ├── runs.csv                         # summary table of all runs (not tracked in git)
 │   └── submission.csv                   # generated submission file (not tracked in git)
 └── data/
-    ├── cleaned/
-    │   └── train_cleaned.csv            # cleaned training set
     └── raw/
         ├── clientes.csv                 # raw customer data
         ├── sample_submission.csv        # submission template
         ├── test.csv                     # test set
-        ├── train_clean.csv              # interim cleaned training set in raw/
         └── train.csv                    # raw training set
 ```
 
