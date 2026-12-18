@@ -76,7 +76,7 @@ preprocessing:
       - payment_type
       - salesperson
   target_encoding:
-    alpha: 1o
+    alpha: 10
   scaler: none
   imputation:
     numeric_strategy: median
