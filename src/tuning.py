@@ -39,6 +39,12 @@ def tune_pipeline(pipeline, X, y, cv, scorer, search_space: dict, n_trials: int,
     """
 
     def objective(trial):
+        """Sample one configured parameter set and evaluate a fresh pipeline clone.
+
+        Return mean inner-CV scorer value to maximize (negative errors for loss
+        scorers) and record fold-score standard deviation in the Optuna trial.
+        Each candidate uses the same supplied folds.
+        """
         params = {}
         for name, spec in search_space.items():
             if spec["type"] == "int":
@@ -62,6 +68,15 @@ def tune_pipeline(pipeline, X, y, cv, scorer, search_space: dict, n_trials: int,
 
 
 def nested_cross_validate(pipeline, X, y, extras, outer_cv,config, scorers, selection_metric,search_space, n_trials, random_state,n_jobs=1, *, return_predictions=False):
+    """Estimate the classifier tuning procedure on untouched outer validation folds.
+
+    For each outer fold, build maturity-aware inner temporal folds using only
+    outer training rows, tune the pipeline, and refit the chosen parameters on
+    that outer training set. Record the train/validation selection metric, its
+    gap, all validation metrics, and the best inner score and parameters. Return out-of-fold probabilities and,
+    optionally, fitted decisions; rows never validated remain NaN. Outer
+    validation scores are not used to select parameters within the fold.
+    """
     rows = []
     oof_proba = np.full(len(X), np.nan)
     oof_pred = np.full(len(X), np.nan)

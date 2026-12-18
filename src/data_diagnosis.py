@@ -217,7 +217,9 @@ def audit_changes(before: pd.DataFrame, after: pd.DataFrame, tol: float = 0.01) 
         if became_nan.any() or filled.any() or changed.any():
             rows.append({"column": col, "value -> NaN": int(became_nan.sum()),
                          "NaN -> value": int(filled.sum()), "value changed": int(changed.sum())})
-    return pd.DataFrame(rows).set_index("column")
+    return pd.DataFrame(
+        rows, columns=["column", "value -> NaN", "NaN -> value", "value changed"]
+    ).set_index("column")
 
 
 def missing_breakdown(before: pd.DataFrame, after: pd.DataFrame) -> pd.DataFrame:

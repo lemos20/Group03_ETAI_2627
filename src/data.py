@@ -64,6 +64,7 @@ def _settings(cfg: dict | None) -> dict:
 
 
 def _require_columns(df: pd.DataFrame) -> None:
+    """Raise an error listing missing columns from REQUIRED_COLUMNS before cleaning."""
     missing = [c for c in REQUIRED_COLUMNS if c not in df.columns]
     if missing:
         raise ValueError(f"Columns missing from the input data: {missing}")

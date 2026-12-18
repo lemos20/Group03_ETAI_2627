@@ -299,7 +299,9 @@ def run_regression(config_path="config.yaml", *, model=None):
 
         model_path = Path(output["model_path"])
 
-        save_regression_pipeline(model_path, final_pipeline)
+        save_regression_pipeline(
+            model_path, final_pipeline, config=config, run=run
+        )
 
         feature_table = regression_feature_table(target_estimator)
         report_text = build_regression_report(
@@ -392,3 +394,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+
