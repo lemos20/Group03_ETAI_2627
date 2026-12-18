@@ -69,26 +69,4 @@ All five use the same target (repeat_purchase_90d), six expanding-window folds, 
 
 All model seeds are 42. XGB additionally specifies binary:logistic, logloss and hist.
 
-## Configured tuning search spaces
 
-Tuning is disabled in these files. Ranges below are available for future tuning; log denotes logarithmic sampling.
-
-| Parameter | XGB | HGB | GB | RF | LR |
-|---|---|---|---|---|---|
-| n_estimators | 150–450 | — | 25–400 (log) | — | — |
-| max_iter | — | 120–300 | — | — | — |
-| learning_rate | 0.02–0.08 (log) | 0.035–0.09 (log) | 0.01–1 (log) | — | — |
-| max_depth | 2–4 | 1–2 | 1–8 | 2–30 | — |
-| min_samples_leaf | — | 60–150 | — | 1–200 (log) | — |
-| max_features | — | 0.55–0.85 | — | sqrt, 0.5, 1.0 | — |
-| min_child_weight | 2–15 | — | — | — | — |
-| subsample | 0.75–1 | — | — | — | — |
-| colsample_bytree | 0.65–1 | — | — | — | — |
-| reg_lambda | 0.5–10 (log) | — | — | — | — |
-| reg_alpha | 0–5 | — | — | — | — |
-| gamma | 0–0.5 | — | — | — | — |
-| l2_regularization | — | 0.05–2 (log) | — | — | — |
-| C | — | — | — | — | 0.0001–100 (log) |
-| decision_threshold | 0.30–0.48 | 0.35–0.48 | — | — | — |
-
-**Reproducibility note:** GB contains the original nonnumeric target-encoding alpha `1o` (letter o). It must be resolved before running; no intended numeric value has been assumed. The LR file also retains its original regression section, which is not part of this comparison. These configurations have not been rerun on this branch. A dash means not explicitly configured or not applicable.
