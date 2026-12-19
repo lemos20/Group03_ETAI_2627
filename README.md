@@ -101,7 +101,118 @@ Here is a simple comparison of the best scores from our models
 
 ## Open Ended Section
 
-### Additonal Objetives
+## Additonal Objetives
+### **1- Expected Value per Customer (EV)**
+
+Beyond evaluating repeat-purchase classification and conditional spend regression separately, we formulated an additional business-oriented objective that combines both predictions into a single prioritization metric per customer:
+
+$$\text{EV}_i = P(\text{repeat\_purchase\_90d}_i = 1) \times \widehat{\text{spend\_next\_90d}}_i \mid (\text{repeat\_purchase\_90d}_i = 1)$$
+
+The goal is to rank customers by **expected commercial value over the next 90 days** under fixed team capacity, rather than optimizing each task in isolation.
+
+**Difficulties:**
+1. **Error compounding across two models:** Any bias or miscalibration in the classification probability directly scales the regression estimate, meaning errors from both stages propagate into the final ranking.
+2. **Asymmetric business profiles:** Two customers can achieve the same EV through very different paths (high probability / low spend vs. low probability / high spend), requiring distinct operational actions rather than a one-size-fits-all cutoff.
+3. **Distribution skewness and uncertainty:** Because future spend is right-skewed, a small number of extreme predictions can dominate the top of the ranking, making it risky to treat EV as a deterministic value.
+4. **Data-to-decision gap:** Without real margin, campaign cost, or contact-capacity constraints in the dataset, EV can only be formulated as an *expected revenue prioritization score* rather than a true profit or ROI objective.
+
+### **2- Auxiliary Statistical Diagnostics in R (Regression)**
+
+For the regression pipeline, we enriched our analysis with an auxiliary statistical diagnostic in R (`docs/R_analysis.r`). The goal was not to replace the final machine learning model, but to check whether the engineered features make statistical sense, identify redundancy, and evaluate whether a linear model is sufficient to explain future spend.
+
+This analysis aims to answer four questions:
+
+1. **Partial association (*ceteris paribus*):** Is future spend in log scale (`log_spend`) associated with the engineered features when controlling for one another?
+2. **Redundancy:** Is there redundancy among the features in our linear model?
+3. **Robustness under heteroskedasticity:** If the error variance is not constant, do our significance conclusions still hold with heteroskedasticity-robust standard errors (`HC1`)?
+4. **Functional form:** Is a linear relationship in `log_spend` sufficient, or is there non-linearity left uncaptured?
+
+---
+
+#### 1. Partial Association (*Ceteris Paribus*) — Auxiliary OLS Model
+
+We estimated a log-level linear regression model (`log_spend = log(spend_next_90d)`):
+
+```text
+log_spend ~ spend_rate_tenure + spend_365d + value_per_detail + prior_mean_purchase_value + prior_std_purchase_value
+```
+
+The model is globally significant ($R^2 = 0.3382$, Adjusted $R^2 = 0.3370$, $F = 289.9$, $p < 2.2 \times 10^{-16}$):
+
+| Variable | Estimate | Std. Error | $t$-value | $p$-value | Interpretation (*ceteris paribus*) |
+| :--- | :---: | :---: | :---: | :---: | :--- |
+| `(Intercept)` | `5.856` | `0.0379` | `154.61` | `< 2e-16` | Baseline reference |
+| `spend_rate_tenure` | `0.02318` | `0.001675` | `13.84` | `< 2e-16` | Significant (+1 unit $\approx$ **+2.3%** spend) |
+| `spend_365d` | `4.140e-05` | `4.549e-06` | `9.10` | `< 2e-16` | Significant (+1,000 € $\approx$ **+4.1%** spend) |
+| `value_per_detail` | `2.227e-04` | `8.710e-05` | `2.56` | `0.0106` | Significant at 5% (+1,000 € $\approx$ **+22.3%** spend) |
+| `prior_mean_purchase_value` | `-5.142e-05` | `7.050e-05` | `-0.73` | `0.4658` | Not individually significant |
+| `prior_std_purchase_value` | `1.074e-04` | `7.705e-05` | `1.39` | `0.1633` | Not individually significant |
+
+**Answer to Q1:** Yes, globally. Holding the other features constant, `spend_rate_tenure`, `spend_365d`, and `value_per_detail` are positively and significantly associated with `log_spend`. In contrast, `prior_mean_purchase_value` and `prior_std_purchase_value` lose individual statistical significance once the spend-velocity and spend-volume features are controlled for.
+
+---
+
+#### 2. Redundancy (Pairwise Correlations)
+
+| Feature | `spend_rate_tenure` | `spend_365d` | `value_per_detail` | `prior_mean_purchase_value` | `prior_std_purchase_value` |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| `spend_rate_tenure` | 1.000 | **0.788** | 0.170 | 0.462 | 0.481 |
+| `spend_365d` | **0.788** | 1.000 | 0.151 | 0.458 | 0.535 |
+| `value_per_detail` | 0.170 | 0.151 | 1.000 | 0.423 | 0.320 |
+| `prior_mean_purchase_value` | 0.462 | 0.458 | 0.423 | 1.000 | **0.886** |
+| `prior_std_purchase_value` | 0.481 | 0.535 | 0.320 | **0.886** | 1.000 |
+
+**Answer to Q2:** Yes, there is clear redundancy:
+* First, **`spend_rate_365d` and `spend_365d`** carry identical information (exact linear redundancy), which is why `spend_rate_365d` had to be removed.
+* Second, **`prior_mean_purchase_value` and `prior_std_purchase_value`** are very strongly correlated ($r = 0.886$), and **`spend_rate_tenure` and `spend_365d`** also share strong correlation ($r = 0.788$). High correlation does not bias OLS estimates, but it inflates standard errors and helps explain why the `prior_mean_purchase_value` and `prior_std_purchase_value` variables appear individually insignificant in Q1.
+
+---
+
+#### 3. Robustness Under Heteroskedasticity (`HC1` Standard Errors)
+
+To check whether non-constant error variance affects our conclusions, we re-evaluated the OLS coefficients using heteroskedasticity-robust (`HC1`) standard errors:
+
+| Variable | Estimate | Robust SE (`HC1`) | $t$-value | $p$-value |
+| :--- | :---: | :---: | :---: | :---: |
+| `(Intercept)` | `5.8559` | `0.0389` | `150.39` | `< 2.2e-16` |
+| `spend_rate_tenure` | `0.023185` | `0.002035` | `11.40` | `< 2.2e-16` |
+| `spend_365d` | `4.1401e-05` | `5.3101e-06` | `7.80` | `8.855e-15` |
+| `value_per_detail` | `2.2272e-04` | `7.9964e-05` | `2.79` | `0.005385` |
+| `prior_mean_purchase_value` | `-5.1423e-05` | `7.1546e-05` | `-0.72` | `0.4724` |
+| `prior_std_purchase_value` | `1.0745e-04` | `8.0440e-05` | `1.34` | `0.1817` |
+
+**Answer to Q3:** Yes, the conclusions hold. Under `HC1` robust standard errors, `spend_rate_tenure`, `spend_365d`, and `value_per_detail` remain statistically significant, while `prior_mean_purchase_value` and `prior_std_purchase_value` remain non-significant.
+
+---
+
+#### 4. Functional Form (Ramsey RESET Test)
+
+To test whether a linear specification in `log_spend` is adequate, we added quadratic and cubic terms of the fitted values ($\hat{y}^2$ and $\hat{y}^3$) and compared both models using an $F$-test (`anova(mod_ols, mod_reset)`):
+
+* **Model 1 (Baseline linear `log_spend`):** Residual DF = `2,837`, RSS = `4,067.1`
+* **Model 2 (With $\hat{y}^2$ and $\hat{y}^3$):** Residual DF = `2,835`, RSS = `3,793.6`
+* **Test statistic:** $F = 102.22$, $p < 2.2 \times 10^{-16}$ (Sum of Sq = `273.56`, df = `2`)
+
+**Answer to Q4:** No, a simple linear relationship in `log_spend` is **not** sufficient. The RESET test strongly rejects linear functional adequacy, indicating meaningful non-linear patterns left uncaptured by OLS.
+
+---
+
+#### Difficulties:
+1. **Selection and missingness:** Conditional spend can only be modeled on returning customers with positive future spend, and additional missing values in the engineered predictors (`324` dropped cases, leaving `n = 2,843`) can limit comparability with the full pipeline.
+2. **Exact and strong multicollinearity:** Exact collinearity between `spend_rate_365d` and `spend_365d` required explicit feature removal, while high pairwise correlations (`r = 0.886` between `prior_mean_purchase_value` and `prior_std_purchase_value`, and `r = 0.788` between `spend_rate_tenure` and `spend_365d`) inflated standard errors and obscured individual $t$-tests.
+3. **Functional form misspecification and skewed targets:** The strong right-skewness of `spend_next_90d` required a log transformation, and even in log scale the Ramsey RESET test strongly rejected linearity ($F = 102.22$, $p < 2.2 \times 10^{-16}$), showing that OLS cannot fully capture the underlying relationship.
+4. **Associational vs. causal interpretation:** Because unobserved commercial factors remain outside the dataset, standard OLS coefficients cannot be interpreted causally—requiring careful framing as diagnostic signals rather than definitive effects.
+
+---
+
+### Conclusion
+
+This auxiliary diagnostic is interpreted as **associational rather than causal** (unobserved factors remain outside the model). Overall, it provides two clear takeaways for our pipeline:
+
+1. It confirms which engineered features retain strong independent signal (`spend_rate_tenure`, `spend_365d`, and `value_per_detail`) and exposes redundancy among correlated features (`spend_rate_365d` vs. `spend_365d`, and `prior_mean_purchase_value` vs. `prior_std_purchase_value`).
+2. The strong rejection in the RESET test justifies moving beyond a simple linear regression to a non-linear model for final out-of-sample prediction.
+
+---
 
 ### Discussion of Results
 
