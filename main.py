@@ -190,7 +190,7 @@ def main():
     print(f"  Selection: {selection_summary} | Anomaly: {anomaly_method} | "
           f"Tuning: {'on' if tuning_enabled else 'off'}")
 
-    cache_dir = tempfile.mkdtemp(prefix="pipeline_cache_")
+    cache_dir = tempfile.mkdtemp(prefix="pipeline_cache_") if tuning_enabled else None
     temporal_encoding = {
         "prediction_horizon_days": config["data"]["prediction_horizon_days"],
         "date_column": config["data"]["date_column"],
@@ -347,7 +347,8 @@ def main():
     )
     report += f"\nScoreboard:\n{board}\n"
 
-    shutil.rmtree(cache_dir, ignore_errors=True)
+    if cache_dir is not None:
+        shutil.rmtree(cache_dir, ignore_errors=True)
 
     report += format_cleaning_report(df_repaired)
 
