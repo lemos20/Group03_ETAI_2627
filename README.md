@@ -1,19 +1,21 @@
 # ETAI Project - 26/27
 
-### Group Members:
-
+## Group Members
+---
 - Miguel Lemos - 20260647
 - Daniel Araújo - 20260669
 - Marta Rosas - 20260651
 - Gonçalo Moutinho - 20260508
 
 ## Project Content
+---
 - Project Setup
 - Project Structure and Functionality
 - Models Comparison
 - Open Ended Section
 
 ## Project Setup
+---
 
 ### Windows Section
 
@@ -37,56 +39,84 @@
 `pip install -r requirements.txt`
 
 ## Project Structure and Functionality
+---
 ```text
 .
-├── main.py                              # entry point: train, evaluate and save the model
-├── predict.py                           # entry point: predict a new CSV with the saved model
-├── regression.py                        # entry point: regression workflow / pipeline
-├── config.yaml                          # active tunable settings and hyperparameters
-├── requirements.txt                     # Python dependencies
-├── README.md                            # project documentation
-├── .gitignore                           # git ignore rules (e.g., venv/, local artifacts)
-├── venv/                                # local virtual environment (not tracked in git)
+├── main.py                                  # entry point: train, evaluate and save the model
+├── predict.py                               # entry point: predict a new CSV with the saved model
+├── regression.py                            # entry point: regression workflow / pipeline
+├── config.yaml                              # active tunable settings and hyperparameters
+├── requirements.txt                         # Python dependencies
+├── README.md                                # project documentation
+├── .gitignore                               # git ignore rules (e.g., venv/, local artifacts)
+├── venv/                                    # local virtual environment (not tracked in git)
+├── configs/
+│   ├── classification/
+│   │   ├── gradient_boosting.yaml           # Gradient Boosting config
+│   │   ├── hist_gradient_boosting.yaml      # HistGradientBoosting config
+│   │   ├── logistic_regression.yaml         # Logistic Regression config
+│   │   ├── random_forest.yaml               # Random Forest config
+│   │   ├── xgboost.yaml                     # XGBoost config
+│   │   └── README.md                        # classification configs documentation
+│   └── regression/
+│       ├── gradient_boosting.yaml           # Gradient Boosting regression config
+│       ├── hist_gradient_boosting.yaml      # HistGradientBoosting regression config
+│       ├── oblique_random_forest.yaml       # Oblique Random Forest regression config
+│       ├── xgboost.yaml                     # XGBoost regression config
+│       └── README.md                        # regression configs documentation
 ├── docs/
-│   └── ETAI Project - 2627              # project brief / PDF documentation
+│   ├── ETAI Project - 2627.pdf              # project brief / PDF documentation
+│   └── R_analysis.r                         # R analysis script
 ├── notebooks/
-│   ├── 01_cleaning.ipynb                # exploratory data cleaning notebook
-│   └── test.ipynb                       # scratch notebook for quick experiments
+│   ├── eda/
+│   │   ├── 1_data_quality.ipynb             # data quality audit
+│   │   ├── 1.1_data_cleaning.ipynb          # data cleaning steps
+│   │   ├── 2_targets_and_time.ipynb         # targets and time analysis
+│   │   ├── 2.1_regression_target.ipynb      # regression target analysis
+│   │   ├── 3_current_purchase.ipynb         # current purchase analysis
+│   │   ├── 4_categorical_features.ipynb     # categorical features analysis
+│   │   ├── 4.1_customer_join.ipynb          # customer data join analysis
+│   │   ├── 5_customer_history.ipynb         # customer history analysis
+│   │   ├── 6_conclusions.ipynb              # EDA conclusions
+│   │   └── README.md                        # EDA documentation
+│   └── explainability_shap.ipynb            # SHAP explainability notebook
 ├── src/
-│   ├── __init__.py                      # package initialization
-│   ├── customer_enrichment.py           # customer feature enrichment
-│   ├── data_diagnosis.py                # data quality audit and diagnostics
-│   ├── data.py                          # loading datasets
-│   ├── evaluate.py                      # cross-validation, out-of-fold report and metrics
-│   ├── explain.py                       # model explanations (permutation importance, SHAP, LIME)
-│   ├── model.py                         # model builders and pipeline assembly
-│   ├── preprocessing.py                 # cleaning, transformations, and preprocessing pipeline
-│   ├── regression_evaluation.py         # regression evaluation
-│   ├── regression_model.py              # regression model builders
-│   ├── regression_preprocessing.py      # regression preprocessing
-│   ├── regression_results.py            # regression results logging
-│   ├── regression_tuning.py             # regression hyperparameter tuning
-│   ├── results.py                       # saves each run's report and updates runs.csv
-│   └── tuning.py                        # hyperparameter tuning
+│   ├── __init__.py                          # package initialization
+│   ├── customer_enrichment.py               # customer feature enrichment
+│   ├── data_diagnosis.py                    # data quality audit and diagnostics
+│   ├── data.py                              # loading datasets
+│   ├── evaluate.py                          # cross-validation, out-of-fold report and metrics
+│   ├── explain.py                           # model explanations (permutation importance, SHAP, LIME)
+│   ├── model.py                             # model builders and pipeline assembly
+│   ├── preprocessing.py                     # cleaning, transformations, and preprocessing pipeline
+│   ├── regression_evaluate.py               # regression evaluation
+│   ├── regression_model.py                  # regression model builders
+│   ├── regression_preprocessing.py          # regression preprocessing
+│   ├── regression_results.py                # regression results logging
+│   ├── regression_tuning.py                 # regression hyperparameter tuning
+│   ├── results.py                           # saves each run's report and updates runs.csv
+│   └── tuning.py                            # hyperparameter tuning
 ├── models/
-│   └── model.joblib                     # final fitted pipeline (not tracked in git)
+│   └── model.joblib                         # final fitted pipeline (not tracked in git)
 ├── results/
-│   ├── runs.csv                         # summary table of all runs (not tracked in git)
-│   └── submission.csv                   # generated submission file (not tracked in git)
+│   ├── runs.csv                             # summary table of all runs (not tracked in git)
+│   └── submission.csv                       # generated submission file (not tracked in git)
 └── data/
+    ├── cleaned/
+    │   └── train_cleaned.csv                # cleaned training set
     └── raw/
-        ├── clientes.csv                 # raw customer data
-        ├── sample_submission.csv        # submission template
-        ├── test.csv                     # test set
-        └── train.csv                    # raw training set
+        ├── clientes.csv                     # raw customer data
+        ├── sample_submission.csv            # submission template
+        ├── test.csv                         # test set
+        └── train.csv                        # raw training set
 ```
 
 ## Models Comparison
-
+---
 Here is a simple comparison of the best scores from our models
 
 ### Classification Models
-
+---
 | Model | CV F1 (Mean ± Std) | CV ROC-AUC (Mean ± Std) | Train–CV F1 Gap | Kaggle F1 |
 | :--- | ---: | ---: | ---: | ---: |
 | XGBoost | 0.788 ± 0.054 | 0.812 ± 0.039 | −0.001 | 0.81951 |
@@ -96,7 +126,7 @@ Here is a simple comparison of the best scores from our models
 | Logistic Regression | 0.795 ± 0.042 | 0.800 ± 0.036 | -0.052 | 0.79036 |
 
 ### Regression Models
-
+---
 | Outer CV metric | XGB | HGB | GB | ORF |
 | :--- | :--- | :--- | :--- | :--- |
 | Untuned R2 | 0.4847 ± 0.1069 | 0.4854 ± 0.1201 | 0.3643 ± 0.2601 | 0.3979 ± 0.1156 |
@@ -119,9 +149,9 @@ Here is a simple comparison of the best scores from our models
 | Temporal holdout RMSE | 1328.76 | 1320.81 | 1457.87 | 1377.20 |
 
 ## Open Ended Section
-
-## Additonal Objetives
-### **1- Expected Value per Customer (EV)**
+---
+### Additonal Objetives
+#### **1- Expected Value per Customer (EV)**
 
 Beyond evaluating repeat-purchase classification and conditional spend regression separately, we formulated an additional business-oriented objective that combines both predictions into a single prioritization metric per customer:
 
@@ -135,7 +165,7 @@ The goal is to rank customers by **expected commercial value over the next 90 da
 3. **Distribution skewness and uncertainty:** Because future spend is right-skewed, a small number of extreme predictions can dominate the top of the ranking, making it risky to treat EV as a deterministic value.
 4. **Data-to-decision gap:** Without real margin, campaign cost, or contact-capacity constraints in the dataset, EV can only be formulated as an *expected revenue prioritization score* rather than a true profit or ROI objective.
 
-### **2- Auxiliary Statistical Diagnostics in R (Regression)**
+#### **2- Auxiliary Statistical Diagnostics in R (Regression)**
 
 For the regression pipeline, we enriched our analysis with an auxiliary statistical diagnostic in R (`docs/R_analysis.r`). The goal was not to replace the final machine learning model, but to check whether the engineered features make statistical sense, identify redundancy, and evaluate whether a linear model is sufficient to explain future spend.
 
@@ -231,9 +261,10 @@ This auxiliary diagnostic is interpreted as **associational rather than causal**
 1. It confirms which engineered features retain strong independent signal (`spend_rate_tenure`, `spend_365d`, and `value_per_detail`) and exposes redundancy among correlated features (`spend_rate_365d` vs. `spend_365d`, and `prior_mean_purchase_value` vs. `prior_std_purchase_value`).
 2. The strong rejection in the RESET test justifies moving beyond a simple linear regression to a non-linear model for final out-of-sample prediction.
 
----
+
 
 ### Discussion of Results
+---
 
 #### Classification
 
