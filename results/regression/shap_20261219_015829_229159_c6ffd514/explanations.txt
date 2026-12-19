@@ -1,0 +1,78 @@
+
+SHAP explanations
+Task: regression; output units: EUR
+Final model on development rows only; regression uses actual returners with observed spend. No holdout or external-test data.
+SHAP explains the selected, transformed model inputs. Dates/customer IDs remain context for fitted temporal steps; they are not separately attributed.
+Onehot contributions are summed by original feature before averaging their absolute values. Encoded plots show transformed values, not raw categories.
+These are explanations of model predictions, not causal effects. Correlated features can share attribution. Background choice affects contributions.
+Method: Permutation SHAP (model-agnostic approximation); maximum additivity error: 9.09495e-13
+Requested IDs not eligible: []
+
+Global mean |SHAP| grouped by original feature:
+spend_rate_tenure               336.984262
+spend_365d                      250.382355
+value_per_detail                149.031761
+purchase_month                  120.762061
+spend_180d                       96.487902
+prior_mean_purchase_value        89.137391
+prior_std_purchase_value         86.513272
+prior_total_spend                81.070200
+gap_cv                           49.363863
+prior_min_purchase_value         45.682442
+spend_90d                        42.414516
+prior_max_purchase_value         41.927949
+spend_trend                      41.233050
+purchase_count_180d              40.162617
+discount_rate                    36.635392
+N_ Detalhes                      36.572787
+commercial_region                33.774834
+Total Desc_ Linha                32.880620
+purchase_count_90d               32.093737
+customer_tenure_days             31.321916
+purchase_count_365d              28.251795
+purchase_weekday                 27.608051
+recency_ratio                    25.425937
+purchase_value_cv                21.058702
+spend_30d                        18.799985
+anomaly_score                    18.525189
+recent_spend_share               17.136734
+frequency_per_30d                16.621539
+salesperson                      15.936478
+prior_purchase_count             15.794620
+days_since_previous_purchase     11.839400
+prior_mean_gap_days              10.834210
+Total Portes                     10.046295
+frequency_trend                   9.133926
+margin_rate                       8.640803
+Total a Pagar                     8.492435
+payment_type                      7.580556
+recent_frequency_share            7.087272
+prior_std_gap_days                4.902489
+Total Imp_                        4.777832
+Custo                             4.688006
+Total Liquido                     3.696846
+document_series                   3.460746
+custo_zero                        2.291303
+purchase_count_30d                0.848044
+Total Desc_ Global                0.000000
+years_since_customer_start        0.000000
+custo_superior_liquido            0.000000
+invoice_grupo                     0.000000
+warehouse                         0.000000
+
+Purchase 10002603: prediction=104.3399 EUR
+SHAP base=1476.6406; contributions sum=-1372.3007
+spend_rate_tenure   -315.419795
+spend_365d          -228.547815
+purchase_month      -143.492059
+value_per_detail    -126.268986
+commercial_region   -113.876568
+
+Purchase 10003540: prediction=18272.1250 EUR
+SHAP base=1476.6406; contributions sum=+16795.4844
+spend_365d                  4783.397834
+spend_rate_tenure           2195.536968
+prior_max_purchase_value    1576.378422
+value_per_detail            1170.390718
+spend_180d                  1080.312356
+SHAP files: results\regression\shap_20261219_015829_229159_c6ffd514

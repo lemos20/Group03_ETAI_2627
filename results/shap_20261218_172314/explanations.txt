@@ -1,0 +1,45 @@
+
+SHAP explanations
+Task: classification; output units: probability
+Final model on development rows only; regression uses actual returners with observed spend. No holdout or external-test data.
+SHAP explains the selected, transformed model inputs. Dates/customer IDs remain context for fitted temporal steps; they are not separately attributed.
+Onehot contributions are summed by original feature before averaging their absolute values. Encoded plots show transformed values, not raw categories.
+These are explanations of model predictions, not causal effects. Correlated features can share attribution. Background choice affects contributions.
+Method: TreeSHAP; maximum additivity error: 2.44129e-07
+Requested IDs not eligible: []
+
+Global mean |SHAP| grouped by original feature:
+purchase_count_365d                0.058777
+spend_365d                         0.043145
+purchase_month                     0.039987
+frequency_per_30d                  0.034094
+purchase_count_90d                 0.027108
+historical_repeat_rate_smoothed    0.026242
+Total Imp_                         0.023315
+commercial_region                  0.020682
+margin_rate                        0.018303
+discount_rate                      0.016716
+Total Desc_ Linha                  0.015961
+anomaly_score                      0.010874
+prior_std_gap_days                 0.010247
+prior_total_spend                  0.009429
+company_name                       0.008978
+prior_mean_gap_days                0.005933
+purchase_count_180d                0.002715
+
+Purchase 10005478: prediction=0.1071 probability
+SHAP base=0.5388; contributions sum=-0.4316
+frequency_per_30d                 -0.055355
+spend_365d                        -0.041752
+purchase_count_365d               -0.041118
+margin_rate                       -0.038642
+historical_repeat_rate_smoothed   -0.036787
+
+Purchase 10000396: prediction=0.9934 probability
+SHAP base=0.5388; contributions sum=+0.4547
+purchase_count_365d    0.141453
+purchase_count_90d     0.045027
+purchase_month         0.039590
+frequency_per_30d      0.035001
+prior_std_gap_days     0.032830
+SHAP files: results\shap_20261218_172314
