@@ -1,0 +1,192 @@
+# Classification configuration — Random Forest
+
+data:
+  path: data/raw/train.csv
+  target: repeat_purchase_90d
+  sensitive_attr: []
+  drop_columns:
+    - ID
+    - customer_id
+    - purchase_date
+    - spend_next_90d
+  date_column: purchase_date
+  prediction_horizon_days: 90
+  final_training_cutoff: '2025-05-24'
+
+test_set:
+  enabled: false
+  method: temporal
+  validation_start: '2024-10-01'
+  validation_end: '2025-01-01'
+
+cv:
+  method: expanding_window
+  n_splits: 6
+  train_size: 2500
+  gap_days: 90
+  validation_days: 90
+  n_jobs: 2
+  metrics:
+    - roc_auc
+    - f1
+    - precision
+    - recall
+    - accuracy
+  selection_metric: f1
+
+diagnostics:
+  id_column: ID
+  numeric_text_columns: []
+  placeholder_tokens:
+    - '-'
+    - '?'
+    - n/a
+    - N/A
+    - na
+    - NA
+    - ''
+  validity_rules: {}
+  canonical_categories: {}
+  redundant_columns: []
+
+cleaning:
+  enabled: true
+
+customer_join:
+  enabled: true
+  path: data/raw/clientes.csv
+  key: customer_id
+  columns:
+    - commercial_region
+    - company_name
+
+preprocessing:
+  random_state: 42
+  encoder: onehot
+  encoder_overrides:
+    onehot: []
+    ordinal: []
+    count: []
+    cyclical:
+      - purchase_month
+      - purchase_weekday
+    target:
+      - company_name
+      - commercial_region
+      - payment_type
+      - salesperson
+  target_encoding:
+    alpha: 1
+  scaler: none
+  imputation:
+    numeric_strategy: median
+    categorical_strategy: most_frequent
+  mnar_indicator_sources: []
+  historical_repeat:
+    enabled: true
+    alpha: 2
+    horizon_days: 90
+  numeric_features:
+    - Total a Pagar
+    - Total Liquido
+    - Total Imp_
+    - Total Portes
+    - Total Desc_ Global
+    - Total Desc_ Linha
+    - Custo
+    - N_ Detalhes
+    - days_since_previous_purchase
+    - customer_tenure_days
+    - prior_purchase_count
+    - prior_total_spend
+    - prior_mean_purchase_value
+    - prior_std_purchase_value
+    - prior_min_purchase_value
+    - prior_max_purchase_value
+    - prior_mean_gap_days
+    - prior_std_gap_days
+    - purchase_count_30d
+    - spend_30d
+    - purchase_count_90d
+    - spend_90d
+    - purchase_count_180d
+    - spend_180d
+    - purchase_count_365d
+    - spend_365d
+    - custo_zero
+    - custo_superior_liquido
+    - recency_ratio
+    - spend_trend
+    - frequency_trend
+    - gap_cv
+    - purchase_value_cv
+    - frequency_per_30d
+    - discount_rate
+    - margin_rate
+    - recent_frequency_share
+    - recent_spend_share
+    - historical_repeat_count
+    - historical_repeat_rate_smoothed
+  categorical_features:
+    - payment_type
+    - salesperson
+    - warehouse
+    - invoice_grupo
+    - commercial_region
+    - company_name
+    - purchase_month
+    - purchase_weekday
+  cyclical_periods:
+    purchase_month: 12
+    purchase_weekday: 7
+
+model:
+  type: random_forest
+
+models:
+  random_forest:
+    decision_threshold: 0.4
+    params:
+      n_estimators: 600
+      max_depth: 6
+      max_features: sqrt
+      min_samples_split: 2
+      min_samples_leaf: 24
+      random_state: 42
+      n_jobs: 1
+
+tuning:
+  enabled: false
+  n_trials: 200
+  n_splits: 3
+  n_jobs: 1
+  train_size: 700
+  validation_days: 90
+  random_state: 42
+  search_spaces:
+    random_forest:
+      model__max_depth: {type: int, low: 2, high: 30}
+      model__min_samples_leaf: {type: int, low: 1, high: 200, log: true}
+      model__max_features: {type: categorical, choices: [sqrt, 0.5, 1.0]}
+
+feature_selection:
+  enabled: true
+  min_votes: 2
+  random_state: 42
+  search_space:
+    select__min_votes: {type: int, low: 1, high: 3}
+
+anomaly_config:
+  method: isolation_forest
+  n_neighbors: 20
+  random_state: 42
+
+testing:
+  enabled: true
+  path: data/raw/test.csv
+  predictions_output: results/imagem_rf/submission.csv
+
+output:
+  results_dir: results/imagem_rf
+  scoreboard: results/imagem_rf/runs.csv
+  model_path: results/imagem_rf/model.joblib

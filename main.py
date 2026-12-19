@@ -26,7 +26,8 @@ from src.preprocessing import clean_dataset, drop_duplicate_rows, split_features
 from src.model import build_pipeline
 from src.evaluate import cross_validate_pipeline, cv_report, oof_classification_report, fairness_report, build_scorers, corrected_paired_test, evaluate_holdout
 from src.tuning import inner_cv_config, tune_pipeline, nested_cross_validate, tuning_report
-from src.results import save_run, save_and_report_scores, format_cleaning_report
+from src.results import (save_run, save_and_report_scores, format_cleaning_report,
+                         format_classifier_selection, append_run_section)
 
 
 def load_config(path: str = "config.yaml") -> dict:
@@ -189,7 +190,7 @@ def main():
     print(f"  Selection: {selection_summary} | Anomaly: {anomaly_method} | "
           f"Tuning: {'on' if tuning_enabled else 'off'}")
 
-    cache_dir = tempfile.mkdtemp(prefix="pipeline_cache_")
+    cache_dir = tempfile.mkdtemp(prefix="pipeline_cache_") if tuning_enabled else None
     temporal_encoding = {
         "prediction_horizon_days": config["data"]["prediction_horizon_days"],
         "date_column": config["data"]["date_column"],
@@ -264,9 +265,9 @@ def main():
     summary = final_scores[metric_order].agg(["mean", "std"]).T
     print(f"\n  Final CV metrics ({'nested CV' if tuning_enabled else 'untuned CV'})")
     print(summary.to_string(float_format=lambda value: f"{value:.3f}"))
-    fold_values = " | ".join(f"F{i}: {value:.3f}" for i, value in
-                             enumerate(final_scores["validation"], start=1))
-    print(f"  {selection_metric} by fold: {fold_values}")
+    print("\n  Per-fold validation metrics:")
+    print(final_scores[["fold", *metric_order, "gap"]].to_string(
+        index=False, float_format=lambda value: f"{value:.3f}"))
     comparison = f"  vs dummy: {final_scores['validation'].mean() - floor:+.3f}"
     if tuning_enabled:
         comparison += f" | vs untuned: {final_scores['validation'].mean() - untuned:+.3f}"
@@ -297,6 +298,7 @@ def main():
     print(f"  Refit: {len(X_dev):,} rows | Features: {len(feature_names)} | "
           f"Threshold: {final_threshold if final_threshold is not None else 'native'}")
     report += "\n\n" + feature_report
+    report += "\n\n" + format_classifier_selection(pipeline)
     refit = f"Final model: {model_type} refit on all {len(X_dev)} development rows."
     report += "\n" + refit + "\n"
 
@@ -345,7 +347,8 @@ def main():
     )
     report += f"\nScoreboard:\n{board}\n"
 
-    shutil.rmtree(cache_dir, ignore_errors=True)
+    if cache_dir is not None:
+        shutil.rmtree(cache_dir, ignore_errors=True)
 
     report += format_cleaning_report(df_repaired)
 
@@ -380,8 +383,7 @@ def main():
             pipeline, X_dev, config, run, row_ids, task="classification",
         )
 
-        with open(path, "a", encoding="utf-8") as handle:
-            handle.write("\n\n" + explanation_text)
+        append_run_section(path, explanation_text)
 
         print(explanation_text)
 
