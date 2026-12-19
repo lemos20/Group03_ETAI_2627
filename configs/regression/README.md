@@ -91,20 +91,6 @@ The configurations were validated against the regression pipeline and data on br
 
 XGB reproduced the same 63 kept features, but its refit yielded holdout MAE 911.1839, RMSE 1308.0522 and R² 0.6624 in the validation environment (Linux, XGBoost 3.4.1). Repeating with the original untrimmed YAML snapshot gave the same discrepancy. The logs do not establish its cause or the exact original dependency/runtime versions. The reported source metrics and all original configuration values were preserved. The complete 50-trial nested searches were not rerun.
 
-## Source runs and replay
-
-| Configuration | Source run |
-|---|---|
-| [xgboost.yaml](xgboost.yaml) | `20261218_225519_103012_d5772541` |
-| [hist_gradient_boosting.yaml](hist_gradient_boosting.yaml) | `20261218_231129_982003_024cae34` |
-| [gradient_boosting.yaml](gradient_boosting.yaml) | `20261219_002542_773396_1816ad08` |
-| [oblique_random_forest.yaml](oblique_random_forest.yaml) | `20261219_000442_394353_2b90d73b` |
-
-From the repository root, replay a model with, for example:
-
-```bash
-python regression.py configs/regression/xgboost.yaml
-```
 
 Tuning remains enabled so the untuned, nested-CV and final-refit stages follow the supplied run. The original classification-root settings are preserved. Only unused regression model definitions and their search spaces are omitted. The XGB and HGB logs contain malformed ORF search parameter names in unused spaces; those unused entries are omitted, and the ORF configuration uses the exact names from its own log. No active search parameter or range was corrected or inferred.
 
