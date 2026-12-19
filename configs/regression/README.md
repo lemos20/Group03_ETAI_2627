@@ -85,13 +85,4 @@ The following results are transcribed from the supplied logs and are not pipelin
 
 The development sample contains 5,988 purchase rows and 3,201 returners with observed spend. It excludes 127 actual returners with missing spend from the regressor fit. The holdout has 228 purchase rows, of which 132 are actual returners; 41 lack spend and 91 are evaluated. The final inner-CV score is a selection score, not an independent performance estimate. No external-test predictions or classifier-gated results were evaluated.
 
-## Compatibility and reproducibility check
 
-The configurations were validated against the regression pipeline and data on branch revision `61dc136`, using the dependency versions pinned in the repository for the numerical/model libraries. All four constructed successfully; the outer/inner fold indices, active search parameter names and reported final selected features were checked. Refitting with the recorded final parameters reproduced the HGB, GB and ORF holdout scores to the four decimal places printed in the logs.
-
-XGB reproduced the same 63 kept features, but its refit yielded holdout MAE 911.1839, RMSE 1308.0522 and R² 0.6624 in the validation environment (Linux, XGBoost 3.4.1). Repeating with the original untrimmed YAML snapshot gave the same discrepancy. The logs do not establish its cause or the exact original dependency/runtime versions. The reported source metrics and all original configuration values were preserved. The complete 50-trial nested searches were not rerun.
-
-
-Tuning remains enabled so the untuned, nested-CV and final-refit stages follow the supplied run. The original classification-root settings are preserved. Only unused regression model definitions and their search spaces are omitted. The XGB and HGB logs contain malformed ORF search parameter names in unused spaces; those unused entries are omitted, and the ORF configuration uses the exact names from its own log. No active search parameter or range was corrected or inferred.
-
-The configured model output is `models/regression.joblib` for all four runs, and the report/scoreboard paths are shared under `results/regression/`. As in the original runs, a subsequent run overwrites the saved regressor; preserve the artifact separately if needed.
