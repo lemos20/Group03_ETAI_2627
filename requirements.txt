@@ -10,3 +10,4 @@ optuna==5.1.0
 xgboost==3.4.1
 scipy==1.18.1
 shap==0.54.1
+seaborn==0.13.2
