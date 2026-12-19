@@ -5,6 +5,7 @@ Run each notebook independently from the repository root or this folder using th
 ## Reading order
 
 - [1_data_quality.ipynb](1_data_quality.ipynb)
+- [1.1_data_cleaning.ipynb](1.1_data_cleaning.ipynb) — Training exclusions, history repairs and audit using `src/data.py`.
 - [2_targets_and_time.ipynb](2_targets_and_time.ipynb)
 - [2.1_regression_target.ipynb](2.1_regression_target.ipynb)
 - [3_current_purchase.ipynb](3_current_purchase.ipynb)
