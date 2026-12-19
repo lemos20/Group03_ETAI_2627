@@ -76,9 +76,6 @@ The following results are transcribed from the supplied logs and are not pipelin
 | Recorded score | XGB | HGB | GB | ORF |
 |---|---|---|---|---|
 | Final inner-CV best R² (selection) | 0.5269288906417048 | 0.5065430338331817 | 0.5417777474452711 | 0.4488934696514673 |
-| Pooled nested OOF R² | 0.4733 | 0.4665 | 0.4587 | 0.3775 |
-| Pooled nested OOF MAE | 1230.9667 | 1237.9153 | 1291.6185 | 1286.2752 |
-| Pooled nested OOF RMSE | 2390.4170 | 2405.8011 | 2423.4254 | 2598.7953 |
 | Temporal holdout R² | 0.6516 | 0.6558 | 0.5806 | 0.6258 |
 | Temporal holdout MAE | 919.2705 | 930.3345 | 996.6181 | 952.3630 |
 | Temporal holdout RMSE | 1328.7557 | 1320.8138 | 1457.8731 | 1377.2041 |
