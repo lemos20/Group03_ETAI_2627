@@ -10,6 +10,7 @@
 ## Project Content
 ---
 - Project Setup
+- [Running the Pipeline](#running-the-pipeline)
 - Project Structure and Functionality
 - Models Comparison
 - Open Ended Section
@@ -37,6 +38,70 @@
 
 ##### 2nd Step - Install the packages
 `pip install -r requirements.txt`
+
+## Running the Pipeline
+
+Run the commands below from the repository root with the virtual environment activated. Both training scripts use `config.yaml` by default. Train both models before running combined predictions. Prediction loads the saved models without retraining.
+
+### Train the classifier
+
+```bash
+python main.py
+```
+
+This evaluates the classifier using temporal cross-validation, refits it and saves it to `models/model.joblib`. With the default configuration, it also writes `results/submission.csv`.
+
+### Train the regressor
+
+```bash
+python regression.py
+```
+
+This trains the conditional spending model on returning customers with observed spend and saves it to `models/regression.joblib`. The default regression configuration enables nested tuning, so this step may take some time.
+
+### Batch predictions
+
+```bash
+python predict.py data/raw/test.csv results/predictions.csv --submission results/submission.csv --regression-output results/regression_predictions.csv
+```
+
+| Output in `results/` | Rows | Columns |
+|---|---|---|
+| `predictions.csv` | All purchases | `ID`, `probability`, `repeat_purchase_90d`, `spend_next_90d` |
+| `submission.csv` | All purchases, in input order | `ID`, `repeat_purchase_90d` |
+| `regression_predictions.csv` | Predicted returners only | `ID`, `repeat_purchase_90d`, `spend_next_90d` |
+
+For a Kaggle submission with only the classifier trained, use the following command.
+
+```bash
+python predict.py data/raw/test.csv results/classification.csv --classification-only --submission results/submission.csv
+```
+
+### Single purchase prediction
+
+For a new or existing customer, provide a CSV with the header and one purchase in the same format as `data/raw/test.csv`. Include a unique `ID` and leave unavailable historical values blank. To try the interface with the first test purchase, run both commands below. For your own purchase, skip the first command and supply your own `new_purchase.csv`.
+
+```bash
+python -c "import pandas as pd; pd.read_csv('data/raw/test.csv', nrows=1).to_csv('new_purchase.csv', index=False)"
+python predict.py new_purchase.csv results/customer_prediction.csv
+```
+
+Open `results/customer_prediction.csv` to see the repeat probability, the binary decision and predicted spend in euros over the next 90 days. A negative decision sets predicted spend to zero.
+
+### Reproduce individual model configurations
+
+Pass a YAML file from [classification](configs/classification/) or [regression](configs/regression/) as the first argument to its training script.
+
+```bash
+python main.py configs/classification/logistic_regression.yaml
+python regression.py configs/regression/gradient_boosting.yaml
+```
+
+**Check the output paths before running experiments.** The Gradient Boosting example overwrites `models/regression.joblib`. The Logistic Regression example saves its classifier separately. To use these two models together, specify both configurations as shown below.
+
+```bash
+python predict.py data/raw/test.csv results/experiment.csv --config configs/classification/logistic_regression.yaml --regression-config configs/regression/gradient_boosting.yaml
+```
 
 ## Project Structure and Functionality
 ---
@@ -117,6 +182,9 @@ Here is a simple comparison of the best scores from our models
 
 ### Classification Models
 ---
+
+We first ran 100 Optuna trials for each classifier using its predefined hyperparameter search space. We then manually refined the five model configurations based on the search results. The table below reports the performance of these final configurations. The [classification YAML files](configs/classification/) have tuning disabled so the final settings can be evaluated without repeating the search.
+
 | Model | CV F1 (Mean ± Std) | CV ROC-AUC (Mean ± Std) | Train–CV F1 Gap | Kaggle F1 |
 | :--- | ---: | ---: | ---: | ---: |
 | XGBoost | 0.788 ± 0.054 | 0.812 ± 0.039 | −0.001 | 0.81951 |
@@ -272,17 +340,11 @@ For classification, the best model that our pipeline produced was with XGBoost, 
 
 Boosting algorithms overall had a better performance in this dataset, probably due to the adjustments in training.
 
-Also XGBoost had no overfitting getting only a -0.001 gap between training and validation.
+XGBoost presented a negligible average train–validation F1 gap of −0.001, suggesting limited evidence of overfitting across the temporal folds.
 
-Precision (0.721 ± 0.059): Reflects a significant high volume of False Positives relative to the number of True Positives.
+Across the six folds, mean accuracy was 0.719 ± 0.042, precision was 0.721 ± 0.059 and recall was 0.870 ± 0.063.
 
-Recall (0.870 ± 0.063): Refers to very high True Positives and low False negatives, though with some variation across folds.
-
-Accuracy (0.719 ± 0.042): Penalized by the weight of False Positives and limited True Negatives.
-
-So we can analyze that the majority of the errors of the models where little but appeared in the form of False Positives, which means predicting that the individual is buying again and they don't.
-
-From a business standpoint, identifying that the majority of errors is on False Negatives is good to, for example, make a grocery store acquire not buy way too much stock to prevent an hypothetical stock depletion.
+The model prioritises identifying returning customers, achieving a recall of 0.870. However, its precision of 0.721 indicates that some customers predicted to return will not make another purchase. This may lead to inefficient allocation of account management resources and missed opportunities for targeted retention campaigns.
 
 The Historical Gradient Boosting algorithm was also really close in terms of Kaggle performance but couldn’t quite achieve the best score.
 
