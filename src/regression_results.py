@@ -143,6 +143,9 @@ def build_regression_report(
     model_path,
 ):
     """Assemble the existing evaluation, tuning, holdout and feature report."""
+    scores = scores.copy()
+    scores["phase"] = scores["phase"].replace({"nested": "tuned"})
+    summary = summary.rename(index={"nested": "tuned"}, level="phase")
     reg = config["regression"]
     model_name = reg["model"]["type"]
     metric = reg.get("selection_metric", "mae")
@@ -151,7 +154,7 @@ def build_regression_report(
     report_lines = [
         (
             f"Regression model: {model_name}; "
-            f"metric: {metric}; nested tuning: {tuned}"
+            f"metric: {metric}; tuning: {tuned}"
         ),
         "Evaluation: actual returners with observed spend targets only.",
         "Classification gating is not evaluated in this runner.",
