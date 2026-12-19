@@ -75,7 +75,6 @@ The following results are transcribed from the supplied logs and are not pipelin
 
 | Recorded score | XGB | HGB | GB | ORF |
 |---|---|---|---|---|
-| Final inner-CV best R² (selection) | 0.5269 | 0.5065 | 0.5418 | 0.4489 |
 | Temporal holdout R² | 0.6516 | 0.6558 | 0.5806 | 0.6258 |
 | Temporal holdout MAE | 919.27 | 930.33 | 996.62 | 952.36 |
 | Temporal holdout RMSE | 1328.76 | 1320.81 | 1457.87 | 1377.20 |
