@@ -285,7 +285,7 @@ regression:
   #  validation_end: "2025-02-23"
 
   model:
-    type: xgboost #random_forest  # gradient_boosting #hist_gradient_boosting
+    type: xgboost  # gradient_boosting #hist_gradient_boosting
 
   models:
     oblique_random_forest:
@@ -321,14 +321,14 @@ regression:
         tree_method: hist
         n_estimators: 200
         learning_rate: 0.04
-        max_depth: 2
-        min_child_weight: 30
+        max_depth: 1
+        min_child_weight: 50
         subsample: 0.8
         colsample_bytree: 0.8
-        reg_lambda: 15.0
+        reg_lambda: 30.0
         reg_alpha: 1.0
         random_state: 42
-        n_jobs: 1    
+        n_jobs: 1  
 
   preprocessing:
     random_state: 42
@@ -403,7 +403,7 @@ regression:
     - "recent_spend_share"
     #features regressao
     #- "spend_rate_90d"
-    - "spend_rate_365d"
+    #- "spend_rate_365d"
     - "spend_rate_tenure"
     #- "current_vs_mean_spend"
     - "value_per_detail"
@@ -448,9 +448,9 @@ regression:
     search_spaces:
 
       oblique_random_forest:
-        model_estimatortree_max_depth: {type: categorical, choices: [3, 5, 8]}
-        model_estimatortree_min_samples_leaf: {type: int, low: 35, high: 120}
-        model_estimatorproject_n_components: {type: int, low: 2, high: 6}  
+        model__estimator__tree__max_depth: {type: categorical, choices: [3, 5, 8]}
+        model__estimator__tree__min_samples_leaf: {type: int, low: 35, high: 120}
+        model__estimator__project__n_components: {type: int, low: 2, high: 6}
 
       gradient_boosting:
         model__n_estimators: {type: int, low: 80, high: 300}
