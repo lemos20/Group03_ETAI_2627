@@ -73,6 +73,12 @@ The following results are transcribed from the supplied logs and are not pipelin
 | Tuned MAE | 1215.74 ± 222.24 | 1223.70 ± 207.59 | 1285.52 ± 245.02 | 1278.09 ± 250.28 |
 | Tuned RMSE | 2261.84 ± 634.07 | 2277.05 ± 633.54 | 2300.21 ± 677.66 | 2448.14 ± 771.53 |
 
+| Overfitting check — Tuned (6 outer folds) | XGB | HGB | GB | ORF |
+|---|---|---|---|---|
+| Mean training R² | 0.5198 | 0.5012 | 0.5143 | 0.4831 |
+| Mean validation R² | 0.4980 | 0.4928 | 0.4849 | 0.4200 |
+| Mean R² gap (training − validation) | 0.0218 | 0.0084 | 0.0294 | 0.0631 |
+
 | Recorded score | XGB | HGB | GB | ORF |
 |---|---|---|---|---|
 | Temporal holdout R² | 0.6516 | 0.6558 | 0.5806 | 0.6258 |
