@@ -10,6 +10,7 @@
 ## Project Content
 ---
 - Project Setup
+- [Running the Pipeline](#running-the-pipeline)
 - Project Structure and Functionality
 - Models Comparison
 - Open Ended Section
@@ -37,6 +38,70 @@
 
 ##### 2nd Step - Install the packages
 `pip install -r requirements.txt`
+
+## Running the Pipeline
+
+Run the commands below from the repository root with the virtual environment activated. Both training scripts use `config.yaml` by default. Train both models before running combined predictions. Prediction loads the saved models without retraining.
+
+### Train the classifier
+
+```bash
+python main.py
+```
+
+This evaluates the classifier using temporal cross-validation, refits it and saves it to `models/model.joblib`. With the default configuration, it also writes `results/submission.csv`.
+
+### Train the regressor
+
+```bash
+python regression.py
+```
+
+This trains the conditional spending model on returning customers with observed spend and saves it to `models/regression.joblib`. The default regression configuration enables nested tuning, so this step may take some time.
+
+### Batch predictions
+
+```bash
+python predict.py data/raw/test.csv results/predictions.csv --submission results/submission.csv --regression-output results/regression_predictions.csv
+```
+
+| Output in `results/` | Rows | Columns |
+|---|---|---|
+| `predictions.csv` | All purchases | `ID`, `probability`, `repeat_purchase_90d`, `spend_next_90d` |
+| `submission.csv` | All purchases, in input order | `ID`, `repeat_purchase_90d` |
+| `regression_predictions.csv` | Predicted returners only | `ID`, `repeat_purchase_90d`, `spend_next_90d` |
+
+For a Kaggle submission with only the classifier trained, use the following command.
+
+```bash
+python predict.py data/raw/test.csv results/classification.csv --classification-only --submission results/submission.csv
+```
+
+### Single purchase prediction
+
+For a new or existing customer, provide a CSV with the header and one purchase in the same format as `data/raw/test.csv`. Include a unique `ID` and leave unavailable historical values blank. To try the interface with the first test purchase, run both commands below. For your own purchase, skip the first command and supply your own `new_purchase.csv`.
+
+```bash
+python -c "import pandas as pd; pd.read_csv('data/raw/test.csv', nrows=1).to_csv('new_purchase.csv', index=False)"
+python predict.py new_purchase.csv results/customer_prediction.csv
+```
+
+Open `results/customer_prediction.csv` to see the repeat probability, the binary decision and predicted spend in euros over the next 90 days. A negative decision sets predicted spend to zero.
+
+### Reproduce individual model configurations
+
+Pass a YAML file from [classification](configs/classification/) or [regression](configs/regression/) as the first argument to its training script.
+
+```bash
+python main.py configs/classification/logistic_regression.yaml
+python regression.py configs/regression/gradient_boosting.yaml
+```
+
+**Check the output paths before running experiments.** The Gradient Boosting example overwrites `models/regression.joblib`. The Logistic Regression example saves its classifier separately. To use these two models together, specify both configurations as shown below.
+
+```bash
+python predict.py data/raw/test.csv results/experiment.csv --config configs/classification/logistic_regression.yaml --regression-config configs/regression/gradient_boosting.yaml
+```
 
 ## Project Structure and Functionality
 ---
