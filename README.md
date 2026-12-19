@@ -182,6 +182,9 @@ Here is a simple comparison of the best scores from our models
 
 ### Classification Models
 ---
+
+We first ran 100 Optuna trials for each classifier using its predefined hyperparameter search space. We then manually refined the five model configurations based on the search results. The table below reports the performance of these final configurations. The [classification YAML files](configs/classification/) have tuning disabled so the final settings can be evaluated without repeating the search.
+
 | Model | CV F1 (Mean ± Std) | CV ROC-AUC (Mean ± Std) | Train–CV F1 Gap | Kaggle F1 |
 | :--- | ---: | ---: | ---: | ---: |
 | XGBoost | 0.788 ± 0.054 | 0.812 ± 0.039 | −0.001 | 0.81951 |
