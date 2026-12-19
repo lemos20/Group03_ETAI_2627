@@ -1,6 +1,6 @@
 # Regression configuration comparison
 
-These four YAML files preserve the supplied nested-CV experiments. Each model is compared as a complete pipeline. The active settings reproduce the original search protocol; the final refit parameters and measured scores are recorded separately. XGB = XGBoost, HGB = HistGradientBoosting, GB = GradientBoosting, ORF = Oblique Random Forest.
+These four YAML files preserve the supplied tuned CV experiments. Each model is compared as a complete pipeline. The active settings reproduce the original search protocol; the final refit parameters and measured scores are recorded separately. XGB = XGBoost, HGB = HistGradientBoosting, GB = GradientBoosting, ORF = Oblique Random Forest.
 
 ## Shared experimental setup
 
@@ -62,23 +62,23 @@ The 41 configured numeric inputs are identical in all four files; there are no n
 
 ## Recorded evaluation results
 
-The following results are transcribed from the supplied logs and are not pipeline settings. Outer CV reports the mean and sample standard deviation of the six folds, with equal weighting. Pooled OOF scores are rounded to four decimal places and differ from the mean of fold scores. MAE and RMSE are in EUR.
+The following results are transcribed from the supplied logs and are not pipeline settings. Outer CV reports the mean and sample standard deviation of the six folds, with equal weighting. R² is shown to four decimal places. MAE and RMSE are in EUR, rounded to two decimal places.
 
 | Outer CV metric | XGB | HGB | GB | ORF |
 |---|---|---|---|---|
 | Untuned R2 | 0.4847 ± 0.1069 | 0.4854 ± 0.1201 | 0.3643 ± 0.2601 | 0.3979 ± 0.1156 |
-| Untuned MAE | 1241.5271 ± 247.0099 | 1240.8048 ± 274.3371 | 1308.5557 ± 243.7124 | 1348.2740 ± 264.1903 |
-| Untuned RMSE | 2301.2112 ± 701.5023 | 2298.6107 ± 713.2016 | 2470.2932 ± 578.8097 | 2471.0922 ± 675.2726 |
-| Nested R2 | 0.4980 ± 0.0927 | 0.4928 ± 0.0885 | 0.4849 ± 0.0870 | 0.4200 ± 0.1215 |
-| Nested MAE | 1215.7449 ± 222.2403 | 1223.7020 ± 207.5850 | 1285.5239 ± 245.0242 | 1278.0930 ± 250.2777 |
-| Nested RMSE | 2261.8421 ± 634.0702 | 2277.0508 ± 633.5391 | 2300.2123 ± 677.6565 | 2448.1446 ± 771.5334 |
+| Untuned MAE | 1241.53 ± 247.01 | 1240.80 ± 274.34 | 1308.56 ± 243.71 | 1348.27 ± 264.19 |
+| Untuned RMSE | 2301.21 ± 701.50 | 2298.61 ± 713.20 | 2470.29 ± 578.81 | 2471.09 ± 675.27 |
+| Tuned R2 | 0.4980 ± 0.0927 | 0.4928 ± 0.0885 | 0.4849 ± 0.0870 | 0.4200 ± 0.1215 |
+| Tuned MAE | 1215.74 ± 222.24 | 1223.70 ± 207.59 | 1285.52 ± 245.02 | 1278.09 ± 250.28 |
+| Tuned RMSE | 2261.84 ± 634.07 | 2277.05 ± 633.54 | 2300.21 ± 677.66 | 2448.14 ± 771.53 |
 
 | Recorded score | XGB | HGB | GB | ORF |
 |---|---|---|---|---|
-| Final inner-CV best R² (selection) | 0.5269288906417048 | 0.5065430338331817 | 0.5417777474452711 | 0.4488934696514673 |
+| Final inner-CV best R² (selection) | 0.5269 | 0.5065 | 0.5418 | 0.4489 |
 | Temporal holdout R² | 0.6516 | 0.6558 | 0.5806 | 0.6258 |
-| Temporal holdout MAE | 919.2705 | 930.3345 | 996.6181 | 952.3630 |
-| Temporal holdout RMSE | 1328.7557 | 1320.8138 | 1457.8731 | 1377.2041 |
+| Temporal holdout MAE | 919.27 | 930.33 | 996.62 | 952.36 |
+| Temporal holdout RMSE | 1328.76 | 1320.81 | 1457.87 | 1377.20 |
 
 The development sample contains 5,988 purchase rows and 3,201 returners with observed spend. It excludes 127 actual returners with missing spend from the regressor fit. The holdout has 228 purchase rows, of which 132 are actual returners; 41 lack spend and 91 are evaluated. The final inner-CV score is a selection score, not an independent performance estimate. No external-test predictions or classifier-gated results were evaluated.
 
