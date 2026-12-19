@@ -11,6 +11,7 @@
 - Project Setup
 - Project Structure and Functionality
 - Models Comparison
+- Open Ended Section
 
 ## Project Setup
 
@@ -86,8 +87,9 @@
 
 ## Models Comparison
 
-Here is a simple comparison of the best scores from our models 
+Here is a simple comparison of the best scores from our models
 
+### Classification Models
 
 | Model | CV F1 (Mean ± Std) | CV ROC-AUC (Mean ± Std) | Train–CV F1 Gap | Kaggle F1 |
 | :--- | ---: | ---: | ---: | ---: |
@@ -96,3 +98,29 @@ Here is a simple comparison of the best scores from our models
 | Gradient Boosting | 0.788 ± 0.057 | 0.807 ± 0.039 | −0.020 | 0.80676 |
 | Random Forest | 0.795 ± 0.051 | 0.811 ± 0.038 | −0.021 | 0.80778 |
 | Logistic Regression | 0.795 ± 0.042 | 0.800 ± 0.036 | -0.052 | 0.79036 |
+
+### Regression Models
+
+
+
+## Open Ended Section
+
+### Additonal Objetives
+
+### Discussion of Results
+
+#### Classification
+
+For classification, the best model that our pipeline produced was with XGBoost, as we can identify by its high Kaggle rating of 0.81951, score that we used for evaluating.
+
+Boosting algorithms overall had a better performance in this dataset, probably due to the adjustments in training.
+
+Also XGBoost had no overfitting getting only a -0.001 gap between training and validation.
+
+The Historical Gradient Boosting algorithm was also really close in terms of Kaggle performance but couldn’t quite achieve the best score.
+
+This result follows our initial expectations, as we learned in class about the advantages of boosting and the power of XGBoost itself.
+
+#### Regression
+
+For regression, the best model that our pipeline produced was with XGBoost, as well as for classification. 
