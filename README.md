@@ -340,17 +340,11 @@ For classification, the best model that our pipeline produced was with XGBoost, 
 
 Boosting algorithms overall had a better performance in this dataset, probably due to the adjustments in training.
 
-Also XGBoost had no overfitting getting only a -0.001 gap between training and validation.
+XGBoost presented a negligible average train–validation F1 gap of −0.001, suggesting limited evidence of overfitting across the temporal folds.
 
-Precision (0.721 ± 0.059): Reflects a significant high volume of False Positives relative to the number of True Positives.
+Across the six folds, mean accuracy was 0.719 ± 0.042, precision was 0.721 ± 0.059 and recall was 0.870 ± 0.063.
 
-Recall (0.870 ± 0.063): Refers to very high True Positives and low False negatives, though with some variation across folds.
-
-Accuracy (0.719 ± 0.042): Penalized by the weight of False Positives and limited True Negatives.
-
-So we can analyze that the majority of the errors of the models where little but appeared in the form of False Positives, which means predicting that the individual is buying again and they don't.
-
-From a business standpoint, identifying that the majority of errors is on False Negatives is good to, for example, make a grocery store acquire not buy way too much stock to prevent an hypothetical stock depletion.
+The model prioritises identifying returning customers, achieving a recall of 0.870. However, its precision of 0.721 indicates that some customers predicted to return will not make another purchase. This may lead to inefficient allocation of account management resources and missed opportunities for targeted retention campaigns.
 
 The Historical Gradient Boosting algorithm was also really close in terms of Kaggle performance but couldn’t quite achieve the best score.
 
